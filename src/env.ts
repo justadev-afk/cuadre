@@ -69,6 +69,15 @@ export const WorkerVars = z.object({
    * `'true'`, because a Worker var is always a string.
    */
   BANESCO_DEBUG: z.string().optional(),
+
+  /**
+   * Ad-hoc Wi-Fi voucher integration exclusively for merchant `donaaurora`.
+   * Both are optional so local runs and builds without them still boot cleanly;
+   * the feature also stays off by default in KV until enabled per-merchant from
+   * the admin company screen.
+   */
+  DONA_AURORA_WIFI_API_URL: z.url().optional(),
+  DONA_AURORA_WIFI_API_KEY: z.string().min(1).optional(),
 });
 
 export type WorkerVars = z.infer<typeof WorkerVars>;

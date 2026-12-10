@@ -82,6 +82,7 @@ function chargeReceipt(
     merchantName?: string;
     merchantRif?: string;
     cashierName?: string;
+    wifiCode?: string | null;
   },
 ): ReceiptData {
   return {
@@ -97,6 +98,7 @@ function chargeReceipt(
     paidAt: charge.paidAt,
     atSeconds: charge.createdAt,
     isSandbox: charge.isSandbox,
+    wifiCode: extra?.wifiCode,
   };
 }
 
@@ -172,6 +174,8 @@ type CheckoutFormProps = {
    * state is kept, so acknowledging the prompt reveals the same result again.
    */
   shiftDue?: boolean;
+  /** Ad-hoc Doña Aurora Wi-Fi code integration (enabled per-merchant in admin). */
+  wifiEnabled?: boolean;
 };
 
 /**
@@ -311,6 +315,7 @@ export function CheckoutForm({
   cashierName,
   express = false,
   shiftDue = false,
+  wifiEnabled = false,
 }: CheckoutFormProps) {
   const referenceId = useId();
   const phoneId = useId();
@@ -352,6 +357,37 @@ export function CheckoutForm({
   const [copied, setCopied] = useState(false);
   /** A past charge the cashier tapped in "mi turno", shown read-only in a modal. */
   const [viewing, setViewing] = useState<RecentCharge | null>(null);
+  /** Ad-hoc manual Wi-Fi code generator (Doña Aurora only, 30m / 10m to use). */
+  const [wifiBusy, setWifiBusy] = useState(false);
+  const [manualWifiCode, setManualWifiCode] = useState<string | null>(null);
+  const [manualWifiCopied, setManualWifiCopied] = useState(false);
+
+  async function requestManualWifiCode(): Promise<void> {
+    if (!wifiEnabled || wifiBusy) return;
+    setWifiBusy(true);
+    setManualWifiCopied(false);
+    try {
+      const response = await fetch(API.wifiCode, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ purpose: 'manual' }),
+      });
+      const data = (await response.json().catch(() => null)) as {
+        ok?: boolean;
+        code?: string;
+      } | null;
+      if (response.ok && data?.ok && data.code) {
+        setManualWifiCode(data.code);
+      } else {
+        // Disappear silently if router/API is offline — never block the till.
+        setManualWifiCode(null);
+      }
+    } catch {
+      setManualWifiCode(null);
+    } finally {
+      setWifiBusy(false);
+    }
+  }
 
   // Which connected bank receives. Always one, defaulting to the first the
   // server listed (production before sandbox, most recently verified first).
@@ -573,6 +609,9 @@ export function CheckoutForm({
       turnoCents={turnoCents}
       onOpen={(charge) => setViewing(charge)}
       express={express}
+      wifiEnabled={wifiEnabled}
+      wifiBusy={wifiBusy}
+      onGenerateWifi={() => void requestManualWifiCode()}
     />
   );
 
@@ -824,6 +863,24 @@ export function CheckoutForm({
           merchantName={merchantName}
           merchantRif={merchantRif}
           cashierName={cashierName}
+          wifiEnabled={wifiEnabled}
+        />
+      )}
+
+      {!shiftDue && manualWifiCode !== null && (
+        <ManualWifiModal
+          code={manualWifiCode}
+          busy={wifiBusy}
+          copied={manualWifiCopied}
+          onCopy={async (code) => {
+            await navigator.clipboard.writeText(code);
+            setManualWifiCopied(true);
+          }}
+          onGenerateAnother={() => void requestManualWifiCode()}
+          onClose={() => {
+            setManualWifiCode(null);
+            setManualWifiCopied(false);
+          }}
         />
       )}
 
@@ -997,6 +1054,9 @@ function MiTurno({
   turnoCents,
   onOpen,
   express = false,
+  wifiEnabled = false,
+  wifiBusy = false,
+  onGenerateWifi,
 }: {
   recent: readonly RecentCharge[];
   turnoCount: number;
@@ -1009,6 +1069,9 @@ function MiTurno({
    * links in place, since it can come back.
    */
   express?: boolean;
+  wifiEnabled?: boolean;
+  wifiBusy?: boolean;
+  onGenerateWifi?: () => void;
 }) {
   return (
     <section className={cn(BOX_QUIET, 'h-full')}>
@@ -1064,21 +1127,40 @@ function MiTurno({
         </div>
       )}
 
-      {express ? (
-        <a
-          href="/my-validations"
-          target="_blank"
-          rel="noopener"
-          className="mt-auto inline-flex items-center gap-1.5 text-xs"
-        >
-          Mis validaciones
-          <Icon name="arrow-square-out" />
-        </a>
-      ) : (
-        <a href="/my-validations" className="mt-auto text-xs">
-          Ver todas mis validaciones
-        </a>
-      )}
+      <div className="mt-auto flex flex-col gap-2.5">
+        {wifiEnabled && onGenerateWifi && (
+          <Button
+            type="button"
+            variant="secondary"
+            size="sm"
+            className="w-full justify-between"
+            disabled={wifiBusy}
+            onClick={onGenerateWifi}
+          >
+            <span className="inline-flex items-center gap-1.5">
+              {wifiBusy ? <ButtonSpinner /> : <Icon name="broadcast" />}
+              {wifiBusy ? 'Generando código Wi-Fi…' : 'Código Wi-Fi'}
+            </span>
+            <span className="text-[11px] font-normal text-muted-foreground">30m · 10m uso</span>
+          </Button>
+        )}
+
+        {express ? (
+          <a
+            href="/my-validations"
+            target="_blank"
+            rel="noopener"
+            className="inline-flex items-center gap-1.5 text-xs"
+          >
+            Mis validaciones
+            <Icon name="arrow-square-out" />
+          </a>
+        ) : (
+          <a href="/my-validations" className="text-xs">
+            Ver todas mis validaciones
+          </a>
+        )}
+      </div>
     </section>
   );
 }
@@ -1138,6 +1220,7 @@ function ChargeModal({
   merchantName,
   merchantRif,
   cashierName,
+  wifiEnabled = false,
 }: {
   busy: boolean;
   outcome: ChargeOutcome | null;
@@ -1153,6 +1236,7 @@ function ChargeModal({
   merchantName?: string;
   merchantRif?: string;
   cashierName?: string;
+  wifiEnabled?: boolean;
 }) {
   // Enter closes an answer, with the action that answer already marks as its
   // primary one: "Nuevo cobro" on a confirmation, "Verificar datos" on a
@@ -1182,6 +1266,7 @@ function ChargeModal({
           <WaitingContent reference={reference} amountCents={amountCents} onCancel={onCancel} />
         ) : outcome.status === 'confirmed' ? (
           <ConfirmedContent
+            key={outcome.charge.controlCode}
             charge={outcome.charge}
             accounts={accounts}
             copied={copied}
@@ -1190,6 +1275,7 @@ function ChargeModal({
             merchantName={merchantName}
             merchantRif={merchantRif}
             cashierName={cashierName}
+            wifiEnabled={wifiEnabled}
           />
         ) : (
           <VerdictContent
@@ -1248,6 +1334,7 @@ function ConfirmedContent({
   merchantName,
   merchantRif,
   cashierName,
+  wifiEnabled = false,
 }: {
   charge: ConfirmedCharge;
   accounts: readonly CheckoutAccount[];
@@ -1257,7 +1344,49 @@ function ConfirmedContent({
   merchantName?: string;
   merchantRif?: string;
   cashierName?: string;
+  wifiEnabled?: boolean;
 }) {
+  const shouldMintWifi = wifiEnabled && charge.kind === 'pago_movil';
+  const [wifiState, setWifiState] = useState<
+    { status: 'idle' } | { status: 'loading' } | { status: 'ready'; code: string }
+  >(() => (shouldMintWifi ? { status: 'loading' } : { status: 'idle' }));
+  const [wifiCopied, setWifiCopied] = useState(false);
+
+  useEffect(() => {
+    if (!shouldMintWifi) {
+      setWifiState({ status: 'idle' });
+      return;
+    }
+    let cancelled = false;
+    setWifiState({ status: 'loading' });
+    setWifiCopied(false);
+
+    fetch(API.wifiCode, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ purpose: 'pago_movil', reference: charge.reference }),
+    })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (cancelled) return;
+        const parsed = data as { ok?: boolean; code?: string } | null;
+        if (parsed?.ok && parsed.code) {
+          setWifiState({ status: 'ready', code: parsed.code });
+        } else {
+          setWifiState({ status: 'idle' });
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setWifiState({ status: 'idle' });
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [shouldMintWifi, charge.reference]);
+
+  const wifiCode = wifiState.status === 'ready' ? wifiState.code : null;
+
   return (
     <>
       <div className="flex items-center gap-3.5">
@@ -1281,6 +1410,37 @@ function ConfirmedContent({
       </div>
 
       <ControlCode code={charge.controlCode} copied={copied} onCopy={onCopy} />
+
+      {wifiState.status === 'loading' && (
+        <div className="flex items-center gap-2.5 rounded-md border border-border bg-sidebar px-3.5 py-2.5 text-xs text-muted-foreground">
+          <ButtonSpinner />
+          <span>Generando código Wi-Fi…</span>
+        </div>
+      )}
+
+      {wifiState.status === 'ready' && (
+        <div className="flex items-center gap-2 rounded-md border border-border bg-sidebar px-3.5 py-2.5">
+          <div className="flex-1">
+            <span className={KICKER}>Código Wi-Fi · 2h (activar en 1h)</span>
+            <div className="font-heading text-[22px] tracking-[0.16em] tabular-nums text-foreground">
+              {wifiState.code}
+            </div>
+          </div>
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            aria-label={wifiCopied ? 'Código Wi-Fi copiado' : 'Copiar código Wi-Fi'}
+            onClick={async () => {
+              await navigator.clipboard.writeText(wifiState.code);
+              setWifiCopied(true);
+            }}
+          >
+            <Icon name={wifiCopied ? 'check' : 'copy'} />
+          </Button>
+        </div>
+      )}
+
       <ChargeRows charge={charge} accountLabel={accountLabel(accounts, charge.bankAccountId)} />
 
       <div className="flex gap-2.5">
@@ -1293,8 +1453,86 @@ function ConfirmedContent({
         </Button>
       </div>
 
-      <ThermalReceipt data={chargeReceipt(charge, { merchantName, merchantRif, cashierName })} />
+      <ThermalReceipt
+        data={chargeReceipt(charge, { merchantName, merchantRif, cashierName, wifiCode })}
+      />
     </>
+  );
+}
+
+// ── ad-hoc manual Wi-Fi code modal (30m / 10m to activate) ───────────────────
+function ManualWifiModal({
+  code,
+  busy,
+  copied,
+  onCopy,
+  onGenerateAnother,
+  onClose,
+}: {
+  code: string;
+  busy: boolean;
+  copied: boolean;
+  onCopy: (code: string) => void | Promise<void>;
+  onGenerateAnother: () => void;
+  onClose: () => void;
+}) {
+  useEnterDismisses(!busy, onClose);
+
+  return (
+    <Dialog
+      open
+      onOpenChange={(next) => {
+        if (!next) onClose();
+      }}
+    >
+      <DialogContent className={MODAL_CLASS} aria-describedby={undefined}>
+        <div className="flex items-center gap-3.5">
+          <span className={MARK_OK}>
+            <Icon name="broadcast" />
+          </span>
+          <div className="flex-1">
+            <DialogTitle className="text-xl">Código Wi-Fi</DialogTitle>
+            <span className="text-xs text-muted-foreground">
+              30 minutos · Válido 10 min para activar
+            </span>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-2 rounded-md border border-dashed border-[var(--color-accent-700)] bg-primary/[0.07] p-3.5">
+          <div className="flex-1">
+            <span className={KICKER}>Red: Dona Aurora Clientes</span>
+            <div className="font-heading text-[28px] tracking-[0.16em] tabular-nums text-primary">
+              {code}
+            </div>
+          </div>
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            aria-label={copied ? 'Código Wi-Fi copiado' : 'Copiar código Wi-Fi'}
+            onClick={() => void onCopy(code)}
+          >
+            <Icon name={copied ? 'check' : 'copy'} />
+          </Button>
+        </div>
+
+        <div className="flex gap-2.5">
+          <Button
+            type="button"
+            variant="secondary"
+            className="flex-1"
+            disabled={busy}
+            onClick={onGenerateAnother}
+          >
+            {busy ? <ButtonSpinner /> : <Icon name="arrows-clockwise" />}
+            Otro código
+          </Button>
+          <Button type="button" className="flex-1" onClick={onClose}>
+            Cerrar
+          </Button>
+        </div>
+      </DialogContent>
+    </Dialog>
   );
 }
 

@@ -10,15 +10,18 @@ import { Label } from '@/components/ui/label.tsx';
 import { ContentLayout } from '../../_components/content-layout.tsx';
 import { SignOut } from '../../_components/sign-out.tsx';
 import { requireCompany } from '../../_lib/area-guard.ts';
+import { getDonaAuroraWifiState, isDonaAuroraCompany } from '../../_lib/dona-aurora-wifi.ts';
 import { pageMeta } from '../../_lib/page-meta.ts';
 import { initialsOf } from '../../_lib/venezuela-format.ts';
+import { WifiIntegrationCard } from '../../admin/companies/[slug]/wifi-integration-card.tsx';
 import { ChangePasswordForm } from './change-password-form.tsx';
 
 export const metadata = pageMeta('Perfil');
 
 export default async function ProfilePage() {
   const { resolved } = await requireCompany();
-  const { name, email } = resolved.session;
+  const { name, email, companyId } = resolved.session;
+  const wifiState = isDonaAuroraCompany(companyId) ? await getDonaAuroraWifiState() : null;
 
   return (
     <ContentLayout title="Ajustes" subtitle="Tu perfil, tu contraseña y la salida.">
@@ -51,6 +54,14 @@ export default async function ProfilePage() {
           </Button>
         </SignOut>
       </Card>
+
+      {wifiState !== null && companyId !== null && (
+        <WifiIntegrationCard
+          companyId={companyId}
+          configured={wifiState.configured}
+          initialEnabled={wifiState.enabled}
+        />
+      )}
     </ContentLayout>
   );
 }

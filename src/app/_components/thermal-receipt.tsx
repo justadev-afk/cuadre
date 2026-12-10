@@ -37,6 +37,8 @@ export type ReceiptData = {
   /** Epoch seconds — when this counter charged it. */
   readonly atSeconds: number;
   readonly isSandbox: boolean;
+  /** Ad-hoc Wi-Fi voucher code printed on Doña Aurora receipts when available. */
+  readonly wifiCode?: string | null;
 };
 
 /** The print trigger. `window.print()` prints the one mounted receipt. */
@@ -86,6 +88,17 @@ export function ThermalReceipt({ data }: { data: ReceiptData }) {
           <Line label="Fecha del pago" value={formatBankDateTime(data.paidAt)} />
           <Line label="Cobrado" value={formatDateTime(data.atSeconds)} />
         </div>
+
+        {data.wifiCode ? (
+          <>
+            <Rule />
+            <div className="text-[10px] tracking-[0.2em]">CÓDIGO WI-FI (2H)</div>
+            <div className="text-[22px] font-bold tracking-[0.18em] tabular-nums">
+              {data.wifiCode}
+            </div>
+            <div className="text-[10px]">Red: Dona Aurora Clientes · Activar en 1h</div>
+          </>
+        ) : null}
 
         {data.isSandbox ? (
           <>

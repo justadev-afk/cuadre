@@ -29,11 +29,15 @@ export const API = {
 
   changePassword: '/api/profile/password',
   companiesCreate: '/api/companies/create',
+  /** Ad-hoc admin toggle for Doña Aurora's Wi-Fi code integration. */
+  companiesWifiToggle: '/api/companies/wifi-toggle',
   /** One endpoint for both halves of the same question — see §11. */
   customBanksSave: '/api/custom-banks/save',
 
   /** The counter's two reads-and-writes. JSON in, JSON out — not a form post. */
   charge: '/api/checkout/charge',
+  /** Ad-hoc non-blocking Wi-Fi code minting for Doña Aurora only. */
+  wifiCode: '/api/checkout/wifi-code',
   receivingAccounts: '/api/checkout/receiving-accounts',
   myValidations: '/api/my-validations',
   /** The company panel's list, one page at a time — and the two it prefetches. */

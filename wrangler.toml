@@ -61,6 +61,8 @@ SUPPORT_EMAIL = "soporte@jsansossio.com"
 # `wrangler secret put` (an API token with "Account Analytics: Read"). With both
 # present, /admin/observability queries the cuadre_attempts dataset.
 CF_ACCOUNT_ID = "aba2362a5663a685f5c5fa0d87008fe5"
+# Ad-hoc Wi-Fi voucher API for merchant `donaaurora` (API key stored as `wrangler secret put DONA_AURORA_WIFI_API_KEY`).
+DONA_AURORA_WIFI_API_URL = "https://wifi-panaderia-api.julio.com.ve/codes"
 
 [[d1_databases]]
 binding = "DB"

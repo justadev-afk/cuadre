@@ -22,10 +22,12 @@ import { Icon } from '../../../_components/icon.tsx';
 import { ValidationList } from '../../../_components/validation-list.tsx';
 import { requireArea } from '../../../_lib/area-guard.ts';
 import { container } from '../../../_lib/current-session.ts';
+import { getDonaAuroraWifiState, isDonaAuroraCompany } from '../../../_lib/dona-aurora-wifi.ts';
 import { formatDate, formatDayClock, initialsOf } from '../../../_lib/venezuela-format.ts';
 import { BanksPanel } from '../../../(company)/banks/banks-panel.tsx';
 import { ChangeCredentialsButton } from '../../../(company)/banks/change-credentials-button.tsx';
 import { TestCredentialsButton } from '../../../(company)/banks/test-credentials-button.tsx';
+import { WifiIntegrationCard } from './wifi-integration-card.tsx';
 
 export default async function CompanyDetailPage({ params }: { params: Promise<{ slug: string }> }) {
   await requireArea('admin');
@@ -39,12 +41,14 @@ export default async function CompanyDetailPage({ params }: { params: Promise<{ 
   const banks = container().banking.listSupportedBanks();
 
   const now = Math.floor(Date.now() / 1000);
-  const [employees, today, month, recent, insights] = await Promise.all([
+  const showWifiIntegration = isDonaAuroraCompany(company.id);
+  const [employees, today, month, recent, insights, wifiState] = await Promise.all([
     container().employees.listEmployees({ companyId: slug }),
     container().validations.dailyTotals({ companyId: slug, days: 1 }),
     container().validations.dailyTotals({ companyId: slug, days: 30 }),
     container().validations.listValidations({ companyId: slug, from: 0, to: now }),
     container().observability.attemptInsights({ days: 30, companyId: slug }),
+    showWifiIntegration ? getDonaAuroraWifiState() : Promise.resolve(null),
   ]);
 
   const cashiers = employees.filter((e) => e.role === 'cashier');
@@ -82,6 +86,14 @@ export default async function CompanyDetailPage({ params }: { params: Promise<{ 
           </Badge>
         </div>
       </Card>
+
+      {wifiState !== null && (
+        <WifiIntegrationCard
+          companyId={company.id}
+          configured={wifiState.configured}
+          initialEnabled={wifiState.enabled}
+        />
+      )}
 
       <div className="flex flex-wrap gap-3">
         <Stat
