@@ -25,7 +25,11 @@ import { cookies } from 'next/headers';
 import { findPayerBank, payerBankName } from '../../../domain/payer-bank.ts';
 import { requireArea } from '../../_lib/area-guard.ts';
 import { container } from '../../_lib/current-session.ts';
-import { getDonaAuroraWifiState, isDonaAuroraCompany } from '../../_lib/dona-aurora-wifi.ts';
+import {
+  getDonaAuroraWifiState,
+  getManualWifiUsageToday,
+  isDonaAuroraCompany,
+} from '../../_lib/dona-aurora-wifi.ts';
 import { CheckoutForm } from './checkout-form.tsx';
 import { LAST_PAYER_BANK_COOKIE } from './last-payer-bank.ts';
 import { NoBankAccount } from './no-bank-account.tsx';
@@ -95,15 +99,17 @@ export async function CheckoutContent({ express = false }: { express?: boolean }
   const merchantName = detail?.ok === true ? detail.value.company.name : undefined;
   const merchantRif = detail?.ok === true ? detail.value.company.rif : undefined;
   const wifiState = isDonaAuroraCompany(companyId) ? await getDonaAuroraWifiState() : null;
-  const wifiConfig =
-    wifiState !== null && wifiState.enabled
-      ? {
-          purchaseDuration: wifiState.purchaseDuration,
-          purchaseExpiresIn: wifiState.purchaseExpiresIn,
-          manualDuration: wifiState.manualDuration,
-          manualExpiresIn: wifiState.manualExpiresIn,
-        }
-      : null;
+  const manualUsedToday = wifiState?.enabled ? await getManualWifiUsageToday(session.userId) : 0;
+  const wifiConfig = wifiState?.enabled
+    ? {
+        purchaseDuration: wifiState.purchaseDuration,
+        purchaseExpiresIn: wifiState.purchaseExpiresIn,
+        manualDuration: wifiState.manualDuration,
+        manualExpiresIn: wifiState.manualExpiresIn,
+        manualDailyLimit: wifiState.manualDailyLimit,
+        manualUsedToday,
+      }
+    : null;
 
   // The "mi turno" pane on the right: today's charges by whoever is signed in.
   const mine = companyId

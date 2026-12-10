@@ -54,6 +54,7 @@ export function WifiIntegrationCard({
   );
   const [manualDuration, setManualDuration] = useState<WifiDuration>(initialState.manualDuration);
   const [manualExpiresIn, setManualExpiresIn] = useState<WifiExpiry>(initialState.manualExpiresIn);
+  const [manualDailyLimit, setManualDailyLimit] = useState<number>(initialState.manualDailyLimit);
   const [busy, setBusy] = useState(false);
   const [savedMsg, setSavedMsg] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -64,6 +65,7 @@ export function WifiIntegrationCard({
     purchaseExpiresIn?: WifiExpiry;
     manualDuration?: WifiDuration;
     manualExpiresIn?: WifiExpiry;
+    manualDailyLimit?: number;
   }): Promise<boolean> {
     setBusy(true);
     setError(null);
@@ -88,6 +90,7 @@ export function WifiIntegrationCard({
       setPurchaseExpiresIn(data.settings.purchaseExpiresIn);
       setManualDuration(data.settings.manualDuration);
       setManualExpiresIn(data.settings.manualExpiresIn);
+      setManualDailyLimit(data.settings.manualDailyLimit);
       router.refresh();
       return true;
     } catch {
@@ -114,6 +117,7 @@ export function WifiIntegrationCard({
       purchaseExpiresIn,
       manualDuration,
       manualExpiresIn,
+      manualDailyLimit,
     });
     if (ok) {
       setSavedMsg('Duraciones guardadas.');
@@ -251,6 +255,23 @@ export function WifiIntegrationCard({
                     ))}
                   </select>
                 </div>
+              </div>
+              <div className="flex items-center justify-between gap-2 pt-0.5">
+                <Label htmlFor="wifi-manual-limit" className="text-xs text-muted-foreground">
+                  Máx. códigos manuales diarios por caja
+                </Label>
+                <input
+                  id="wifi-manual-limit"
+                  type="number"
+                  min={1}
+                  max={50}
+                  value={manualDailyLimit}
+                  onChange={(e) => {
+                    const n = Number.parseInt(e.target.value, 10);
+                    if (Number.isFinite(n)) setManualDailyLimit(Math.max(1, Math.min(50, n)));
+                  }}
+                  className="h-8 w-20 rounded-md border border-input bg-background px-2 text-center text-sm tabular-nums text-foreground outline-none focus:border-primary"
+                />
               </div>
             </div>
           </div>

@@ -111,6 +111,8 @@ export type CheckoutWifiConfig = {
   readonly purchaseExpiresIn: string;
   readonly manualDuration: string;
   readonly manualExpiresIn: string;
+  readonly manualDailyLimit: number;
+  readonly manualUsedToday: number;
 };
 
 function fmtWifiDuration(d: string): string {
@@ -391,18 +393,33 @@ export function CheckoutForm({
   const [copied, setCopied] = useState(false);
   /** A past charge the cashier tapped in "mi turno", shown read-only in a modal. */
   const [viewing, setViewing] = useState<RecentCharge | null>(null);
-  const wifiEnabled = wifiConfig !== null;
-  /** Ad-hoc manual Wi-Fi code generator (Doña Aurora only). */
+  /** Ad-hoc manual Wi-Fi code generator (Doña Aurora only, capped per cashier/day). */
   const [wifiBusy, setWifiBusy] = useState(false);
-  const [manualWifi, setManualWifi] = useState<{
-    code: string;
-    duration: string;
-    expiresIn: string;
-  } | null>(null);
+  const [manualUsedToday, setManualUsedToday] = useState(wifiConfig?.manualUsedToday ?? 0);
+  const [manualWifiModal, setManualWifiModal] = useState<
+    | null
+    | { step: 'confirm' }
+    | { step: 'limit' }
+    | { step: 'ready'; code: string; duration: string; expiresIn: string }
+  >(null);
   const [manualWifiCopied, setManualWifiCopied] = useState(false);
 
+  function openManualWifiPrompt(): void {
+    if (!wifiConfig) return;
+    setManualWifiCopied(false);
+    if (manualUsedToday >= wifiConfig.manualDailyLimit) {
+      setManualWifiModal({ step: 'limit' });
+      return;
+    }
+    setManualWifiModal({ step: 'confirm' });
+  }
+
   async function requestManualWifiCode(): Promise<void> {
-    if (!wifiEnabled || wifiBusy) return;
+    if (!wifiConfig || wifiBusy) return;
+    if (manualUsedToday >= wifiConfig.manualDailyLimit) {
+      setManualWifiModal({ step: 'limit' });
+      return;
+    }
     setWifiBusy(true);
     setManualWifiCopied(false);
     try {
@@ -413,22 +430,35 @@ export function CheckoutForm({
       });
       const data = (await response.json().catch(() => null)) as {
         ok?: boolean;
+        limitReached?: boolean;
+        used?: number;
         code?: string;
         duration?: string;
         expiresIn?: string;
       } | null;
+      if (data?.limitReached) {
+        if (typeof data.used === 'number') setManualUsedToday(data.used);
+        setManualWifiModal({ step: 'limit' });
+        return;
+      }
       if (response.ok && data?.ok && data.code) {
-        setManualWifi({
+        if (typeof data.used === 'number') {
+          setManualUsedToday(data.used);
+        } else {
+          setManualUsedToday((n) => n + 1);
+        }
+        setManualWifiModal({
+          step: 'ready',
           code: data.code,
           duration: data.duration ?? wifiConfig.manualDuration,
           expiresIn: data.expiresIn ?? wifiConfig.manualExpiresIn,
         });
       } else {
         // Disappear silently if router/API is offline — never block the till.
-        setManualWifi(null);
+        setManualWifiModal(null);
       }
     } catch {
-      setManualWifi(null);
+      setManualWifiModal(null);
     } finally {
       setWifiBusy(false);
     }
@@ -655,8 +685,9 @@ export function CheckoutForm({
       onOpen={(charge) => setViewing(charge)}
       express={express}
       wifiConfig={wifiConfig}
+      manualUsedToday={manualUsedToday}
       wifiBusy={wifiBusy}
-      onGenerateWifi={() => void requestManualWifiCode()}
+      onOpenWifiModal={openManualWifiPrompt}
     />
   );
 
@@ -912,20 +943,21 @@ export function CheckoutForm({
         />
       )}
 
-      {!shiftDue && manualWifi !== null && (
+      {!shiftDue && wifiConfig !== null && manualWifiModal !== null && (
         <ManualWifiModal
-          code={manualWifi.code}
-          duration={manualWifi.duration}
-          expiresIn={manualWifi.expiresIn}
+          state={manualWifiModal}
+          config={wifiConfig}
+          usedToday={manualUsedToday}
           busy={wifiBusy}
           copied={manualWifiCopied}
+          onConfirm={() => void requestManualWifiCode()}
           onCopy={async (code) => {
             await navigator.clipboard.writeText(code);
             setManualWifiCopied(true);
           }}
-          onGenerateAnother={() => void requestManualWifiCode()}
           onClose={() => {
-            setManualWifi(null);
+            if (wifiBusy) return;
+            setManualWifiModal(null);
             setManualWifiCopied(false);
           }}
         />
@@ -1102,8 +1134,9 @@ function MiTurno({
   onOpen,
   express = false,
   wifiConfig = null,
+  manualUsedToday = 0,
   wifiBusy = false,
-  onGenerateWifi,
+  onOpenWifiModal,
 }: {
   recent: readonly RecentCharge[];
   turnoCount: number;
@@ -1117,8 +1150,9 @@ function MiTurno({
    */
   express?: boolean;
   wifiConfig?: CheckoutWifiConfig | null;
+  manualUsedToday?: number;
   wifiBusy?: boolean;
-  onGenerateWifi?: () => void;
+  onOpenWifiModal?: () => void;
 }) {
   return (
     <section className={cn(BOX_QUIET, 'h-full')}>
@@ -1175,22 +1209,24 @@ function MiTurno({
       )}
 
       <div className="mt-auto flex flex-col gap-2.5">
-        {wifiConfig !== null && onGenerateWifi && (
+        {wifiConfig !== null && onOpenWifiModal && (
           <Button
             type="button"
             variant="secondary"
             size="sm"
-            className="w-full justify-between"
+            className={cn(
+              'w-full justify-between',
+              manualUsedToday >= wifiConfig.manualDailyLimit && 'opacity-70',
+            )}
             disabled={wifiBusy}
-            onClick={onGenerateWifi}
+            onClick={onOpenWifiModal}
           >
             <span className="inline-flex items-center gap-1.5">
               {wifiBusy ? <ButtonSpinner /> : <Icon name="broadcast" />}
-              {wifiBusy ? 'Generando código Wi-Fi…' : 'Código Wi-Fi'}
+              Código Wi-Fi
             </span>
-            <span className="text-[11px] font-normal text-muted-foreground">
-              {wifiConfig.manualDuration}
-              {wifiConfig.manualExpiresIn !== 'never' ? ` · ${wifiConfig.manualExpiresIn} uso` : ''}
+            <span className="text-[11px] font-normal tabular-nums text-muted-foreground">
+              {manualUsedToday}/{wifiConfig.manualDailyLimit} hoy
             </span>
           </Button>
         )}
@@ -1534,27 +1570,31 @@ function ConfirmedContent({
   );
 }
 
-// ── ad-hoc manual Wi-Fi code modal ───────────────────────────────────────────
+// ── ad-hoc manual Wi-Fi code modal (confirm -> code / daily limit) ───────────
 function ManualWifiModal({
-  code,
-  duration,
-  expiresIn,
+  state,
+  config,
+  usedToday,
   busy,
   copied,
+  onConfirm,
   onCopy,
-  onGenerateAnother,
   onClose,
 }: {
-  code: string;
-  duration: string;
-  expiresIn: string;
+  state:
+    | { step: 'confirm' }
+    | { step: 'limit' }
+    | { step: 'ready'; code: string; duration: string; expiresIn: string };
+  config: CheckoutWifiConfig;
+  usedToday: number;
   busy: boolean;
   copied: boolean;
+  onConfirm: () => void;
   onCopy: (code: string) => void | Promise<void>;
-  onGenerateAnother: () => void;
   onClose: () => void;
 }) {
-  useEnterDismisses(!busy, onClose);
+  const remaining = Math.max(0, config.manualDailyLimit - usedToday);
+  useEnterDismisses(!busy, state.step === 'confirm' ? onConfirm : onClose);
 
   return (
     <Dialog
@@ -1563,52 +1603,120 @@ function ManualWifiModal({
         if (!next) onClose();
       }}
     >
-      <DialogContent className={MODAL_CLASS} aria-describedby={undefined}>
-        <div className="flex items-center gap-3.5">
-          <span className={MARK_OK}>
-            <Icon name="broadcast" />
-          </span>
-          <div className="flex-1">
-            <DialogTitle className="text-xl">Código Wi-Fi</DialogTitle>
-            <span className="text-xs text-muted-foreground">
-              {fmtWifiDuration(duration)} · {fmtWifiExpiry(expiresIn)}
-            </span>
-          </div>
-        </div>
-
-        <div className="flex items-center gap-2 rounded-md border border-dashed border-[var(--color-accent-700)] bg-primary/[0.07] p-3.5">
-          <div className="flex-1">
-            <span className={KICKER}>Red: Dona Aurora Clientes</span>
-            <div className="font-heading text-[28px] tracking-[0.16em] tabular-nums text-primary">
-              {code}
+      <DialogContent className={MODAL_CLASS} aria-describedby={undefined} showCloseButton={!busy}>
+        {state.step === 'limit' ? (
+          <>
+            <div className="flex flex-col items-center gap-3 text-center">
+              <span className={MARK_QUIET}>
+                <Icon name="broadcast" />
+              </span>
+              <DialogTitle className="text-xl">Límite diario alcanzado</DialogTitle>
+              <span className="max-w-[38ch] text-[13px] text-muted-foreground">
+                Ya generaste {usedToday} de {config.manualDailyLimit} códigos manuales permitidos
+                hoy en esta caja. El cupo se reinicia a medianoche; los pagos móviles confirmados
+                siguen generando código normalmente.
+              </span>
             </div>
-          </div>
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon"
-            aria-label={copied ? 'Código Wi-Fi copiado' : 'Copiar código Wi-Fi'}
-            onClick={() => void onCopy(code)}
-          >
-            <Icon name={copied ? 'check' : 'copy'} />
-          </Button>
-        </div>
+            <Button type="button" size="block" onClick={onClose}>
+              Entendido
+            </Button>
+          </>
+        ) : state.step === 'confirm' ? (
+          <>
+            <div className="flex items-center gap-3.5">
+              <span className={MARK_OK}>
+                <Icon name="broadcast" />
+              </span>
+              <div className="flex-1">
+                <DialogTitle className="text-xl">Generar código Wi-Fi</DialogTitle>
+                <span className="text-xs text-muted-foreground">
+                  {fmtWifiDuration(config.manualDuration)} · {fmtWifiExpiry(config.manualExpiresIn)}
+                </span>
+              </div>
+              <Badge variant="outline" className="tabular-nums">
+                {usedToday}/{config.manualDailyLimit} hoy
+              </Badge>
+            </div>
 
-        <div className="flex gap-2.5">
-          <Button
-            type="button"
-            variant="secondary"
-            className="flex-1"
-            disabled={busy}
-            onClick={onGenerateAnother}
-          >
-            {busy ? <ButtonSpinner /> : <Icon name="arrows-clockwise" />}
-            Otro código
-          </Button>
-          <Button type="button" className="flex-1" onClick={onClose}>
-            Cerrar
-          </Button>
-        </div>
+            <p className="m-0 text-[13px] text-muted-foreground">
+              Te {remaining === 1 ? 'queda' : 'quedan'}{' '}
+              <strong className="text-foreground">
+                {remaining} de {config.manualDailyLimit}
+              </strong>{' '}
+              {remaining === 1 ? 'código manual disponible' : 'códigos manuales disponibles'} hoy en
+              esta caja.
+            </p>
+
+            <div className="flex gap-2.5">
+              <Button
+                type="button"
+                variant="secondary"
+                className="flex-1"
+                disabled={busy}
+                onClick={onClose}
+              >
+                Cancelar
+              </Button>
+              <Button type="button" className="flex-1" disabled={busy} onClick={onConfirm}>
+                {busy ? <ButtonSpinner /> : <Icon name="broadcast" />}
+                {busy ? 'Generando…' : 'Generar código'}
+              </Button>
+            </div>
+          </>
+        ) : (
+          <>
+            <div className="flex items-center gap-3.5">
+              <span className={MARK_OK}>
+                <Icon name="broadcast" />
+              </span>
+              <div className="flex-1">
+                <DialogTitle className="text-xl">Código Wi-Fi</DialogTitle>
+                <span className="text-xs text-muted-foreground">
+                  {fmtWifiDuration(state.duration)} · {fmtWifiExpiry(state.expiresIn)}
+                </span>
+              </div>
+              <Badge variant="outline" className="tabular-nums">
+                {usedToday}/{config.manualDailyLimit} hoy
+              </Badge>
+            </div>
+
+            <div className="flex items-center gap-2 rounded-md border border-dashed border-[var(--color-accent-700)] bg-primary/[0.07] p-3.5">
+              <div className="flex-1">
+                <span className={KICKER}>Red: Dona Aurora Clientes</span>
+                <div className="font-heading text-[28px] tracking-[0.16em] tabular-nums text-primary">
+                  {state.code}
+                </div>
+              </div>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                aria-label={copied ? 'Código Wi-Fi copiado' : 'Copiar código Wi-Fi'}
+                onClick={() => void onCopy(state.code)}
+              >
+                <Icon name={copied ? 'check' : 'copy'} />
+              </Button>
+            </div>
+
+            <div className="flex gap-2.5">
+              {remaining > 0 && (
+                <Button
+                  type="button"
+                  variant="secondary"
+                  className="flex-1"
+                  disabled={busy}
+                  onClick={onConfirm}
+                >
+                  {busy ? <ButtonSpinner /> : <Icon name="arrows-clockwise" />}
+                  Otro ({remaining} rest.)
+                </Button>
+              )}
+              <Button type="button" className="flex-1" onClick={onClose}>
+                Cerrar
+              </Button>
+            </div>
+          </>
+        )}
       </DialogContent>
     </Dialog>
   );

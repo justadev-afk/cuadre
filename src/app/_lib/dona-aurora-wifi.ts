@@ -28,6 +28,7 @@ export type WifiCodeSettings = {
   readonly purchaseExpiresIn: WifiExpiry;
   readonly manualDuration: WifiDuration;
   readonly manualExpiresIn: WifiExpiry;
+  readonly manualDailyLimit: number;
 };
 
 export const DEFAULT_WIFI_SETTINGS: WifiCodeSettings = {
@@ -36,6 +37,7 @@ export const DEFAULT_WIFI_SETTINGS: WifiCodeSettings = {
   purchaseExpiresIn: '1h',
   manualDuration: '30m',
   manualExpiresIn: '10m',
+  manualDailyLimit: 3,
 };
 
 export type WifiCodeState = WifiCodeSettings & {
@@ -62,6 +64,35 @@ function isDuration(v: unknown): v is WifiDuration {
 
 function isExpiry(v: unknown): v is WifiExpiry {
   return typeof v === 'string' && (WIFI_EXPIRY_OPTIONS as readonly string[]).includes(v);
+}
+
+function isDailyLimit(v: unknown): v is number {
+  return typeof v === 'number' && Number.isInteger(v) && v >= 1 && v <= 50;
+}
+
+function todayCaracasIso(): string {
+  // Venezuela is fixed UTC-4 with no DST.
+  const vet = new Date(Date.now() - 4 * 3600 * 1000);
+  return vet.toISOString().slice(0, 10);
+}
+
+function manualUsageKey(userId: string): string {
+  return `wifi-manual-count:${DONA_AURORA_COMPANY_ID}:${userId}:${todayCaracasIso()}`;
+}
+
+export async function getManualWifiUsageToday(userId: string): Promise<number> {
+  const raw = await workerBindings().SESSIONS.get(manualUsageKey(userId));
+  const parsed = raw ? Number.parseInt(raw, 10) : 0;
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
+}
+
+export async function incrementManualWifiUsageToday(userId: string): Promise<number> {
+  const current = await getManualWifiUsageToday(userId);
+  const next = current + 1;
+  await workerBindings().SESSIONS.put(manualUsageKey(userId), String(next), {
+    expirationTtl: 172_800,
+  });
+  return next;
 }
 
 function workerBindings(): Bindings {
@@ -96,6 +127,9 @@ export async function getDonaAuroraWifiState(): Promise<WifiCodeState> {
         manualExpiresIn: isExpiry(parsed.manualExpiresIn)
           ? parsed.manualExpiresIn
           : DEFAULT_WIFI_SETTINGS.manualExpiresIn,
+        manualDailyLimit: isDailyLimit(parsed.manualDailyLimit)
+          ? parsed.manualDailyLimit
+          : DEFAULT_WIFI_SETTINGS.manualDailyLimit,
       };
     } catch {
       // fall through to legacy boolean flag
@@ -129,6 +163,9 @@ export async function saveDonaAuroraWifiSettings(
     manualExpiresIn: isExpiry(patch.manualExpiresIn)
       ? patch.manualExpiresIn
       : current.manualExpiresIn,
+    manualDailyLimit: isDailyLimit(patch.manualDailyLimit)
+      ? patch.manualDailyLimit
+      : current.manualDailyLimit,
   };
   await bindings.SESSIONS.put(WIFI_CONFIG_KV_KEY, JSON.stringify(next));
   await bindings.SESSIONS.put(WIFI_ENABLED_KV_KEY, next.enabled ? 'true' : 'false');

@@ -4,12 +4,17 @@
  * Non-blocking and fail-silent by design: if the bakery's MikroTik is offline
  * or times out after 4s, returns `{ ok: false }` so the checkout UI hides the
  * Wi-Fi section immediately without interfering with payment validation.
+ *
+ * Manual codes are capped per cashier per Caracas day (`manualDailyLimit`,
+ * default 3); confirmed Pago Móvil codes are uncapped.
  */
 import { z } from 'zod';
 
 import { jsonResponse, requireApi, unauthorised } from '../../../_lib/api-guard.ts';
 import {
   getDonaAuroraWifiState,
+  getManualWifiUsageToday,
+  incrementManualWifiUsageToday,
   isDonaAuroraCompany,
   requestDonaAuroraWifiCode,
 } from '../../../_lib/dona-aurora-wifi.ts';
@@ -40,6 +45,18 @@ export async function POST(request: Request): Promise<Response> {
     return jsonResponse({ ok: false }, 400);
   }
 
+  if (parsed.data.purpose === 'manual') {
+    const used = await getManualWifiUsageToday(session.userId);
+    if (used >= wifi.manualDailyLimit) {
+      return jsonResponse({
+        ok: false,
+        limitReached: true,
+        used,
+        limit: wifi.manualDailyLimit,
+      });
+    }
+  }
+
   const actor = session.username ?? session.email ?? session.name;
   const result = await requestDonaAuroraWifiCode({
     purpose: parsed.data.purpose,
@@ -47,6 +64,15 @@ export async function POST(request: Request): Promise<Response> {
     reference: parsed.data.reference,
     settings: wifi,
   });
+
+  if (result.ok && parsed.data.purpose === 'manual') {
+    const used = await incrementManualWifiUsageToday(session.userId);
+    return jsonResponse({
+      ...result,
+      used,
+      limit: wifi.manualDailyLimit,
+    });
+  }
 
   return jsonResponse(result);
 }

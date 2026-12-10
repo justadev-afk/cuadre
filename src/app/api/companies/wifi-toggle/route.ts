@@ -23,6 +23,7 @@ const Body = z.object({
   purchaseExpiresIn: z.enum(WIFI_EXPIRY_OPTIONS).optional(),
   manualDuration: z.enum(WIFI_DURATION_OPTIONS).optional(),
   manualExpiresIn: z.enum(WIFI_EXPIRY_OPTIONS).optional(),
+  manualDailyLimit: z.number().int().min(1).max(50).optional(),
 });
 
 export async function POST(request: Request): Promise<Response> {
@@ -54,6 +55,7 @@ export async function POST(request: Request): Promise<Response> {
     purchaseExpiresIn: parsed.data.purchaseExpiresIn,
     manualDuration: parsed.data.manualDuration,
     manualExpiresIn: parsed.data.manualExpiresIn,
+    manualDailyLimit: parsed.data.manualDailyLimit,
   });
 
   return jsonResponse({ ok: true, settings: saved });
