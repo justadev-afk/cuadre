@@ -12,7 +12,9 @@ export const DONA_AURORA_COMPANY_ID = 'donaaurora';
 
 const WIFI_ENABLED_KV_KEY = `wifi-codes:enabled:${DONA_AURORA_COMPANY_ID}`;
 const WIFI_CONFIG_KV_KEY = `wifi-codes:config:${DONA_AURORA_COMPANY_ID}`;
+const WIFI_STATS_KV_KEY = `wifi-codes:stats:${DONA_AURORA_COMPANY_ID}`;
 const WIFI_API_TIMEOUT_MS = 4000;
+const MAX_RECENT_WIFI_CODES = 50;
 
 export const WIFI_DURATION_OPTIONS = ['30m', '1h', '2h', '4h', '1d'] as const;
 export type WifiDuration = (typeof WIFI_DURATION_OPTIONS)[number];
@@ -93,6 +95,134 @@ export async function incrementManualWifiUsageToday(userId: string): Promise<num
     expirationTtl: 172_800,
   });
   return next;
+}
+
+export type WifiCodeLogEntry = {
+  readonly code: string;
+  readonly purpose: WifiCodePurpose;
+  readonly duration: string;
+  readonly expiresIn: string;
+  readonly userId: string;
+  readonly actor: string;
+  readonly actorName: string;
+  readonly reference: string | null;
+  readonly createdAt: number;
+  readonly day: string;
+};
+
+export type WifiCashierStat = {
+  readonly userId: string;
+  readonly actor: string;
+  readonly actorName: string;
+  readonly total: number;
+  readonly purchase: number;
+  readonly manual: number;
+  readonly lastAt: number;
+};
+
+export type WifiStatsRecord = {
+  readonly total: number;
+  readonly purchase: number;
+  readonly manual: number;
+  readonly byDay: Record<string, { purchase: number; manual: number }>;
+  readonly byCashier: Record<string, WifiCashierStat>;
+  readonly recent: readonly WifiCodeLogEntry[];
+};
+
+const EMPTY_WIFI_STATS: WifiStatsRecord = {
+  total: 0,
+  purchase: 0,
+  manual: 0,
+  byDay: {},
+  byCashier: {},
+  recent: [],
+};
+
+export async function getDonaAuroraWifiStats(): Promise<WifiStatsRecord> {
+  const raw = await workerBindings().SESSIONS.get(WIFI_STATS_KV_KEY);
+  if (!raw) return EMPTY_WIFI_STATS;
+  try {
+    const parsed = JSON.parse(raw) as Partial<WifiStatsRecord>;
+    return {
+      total: typeof parsed.total === 'number' ? parsed.total : 0,
+      purchase: typeof parsed.purchase === 'number' ? parsed.purchase : 0,
+      manual: typeof parsed.manual === 'number' ? parsed.manual : 0,
+      byDay: parsed.byDay && typeof parsed.byDay === 'object' ? parsed.byDay : {},
+      byCashier: parsed.byCashier && typeof parsed.byCashier === 'object' ? parsed.byCashier : {},
+      recent: Array.isArray(parsed.recent) ? parsed.recent : [],
+    };
+  } catch {
+    return EMPTY_WIFI_STATS;
+  }
+}
+
+export async function recordDonaAuroraWifiCode(entry: {
+  code: string;
+  purpose: WifiCodePurpose;
+  duration: string;
+  expiresIn: string;
+  userId: string;
+  actor: string;
+  actorName: string;
+  reference?: string;
+}): Promise<void> {
+  const cur = await getDonaAuroraWifiStats();
+  const day = todayCaracasIso();
+  const nowSec = Math.floor(Date.now() / 1000);
+  const isPurchase = entry.purpose === 'pago_movil';
+
+  const prevDay = cur.byDay[day] ?? { purchase: 0, manual: 0 };
+  const byDay: Record<string, { purchase: number; manual: number }> = {
+    ...cur.byDay,
+    [day]: {
+      purchase: prevDay.purchase + (isPurchase ? 1 : 0),
+      manual: prevDay.manual + (isPurchase ? 0 : 1),
+    },
+  };
+  // Keep latest 90 days so the KV record stays compact.
+  const sortedDays = Object.keys(byDay).sort();
+  while (sortedDays.length > 90) {
+    const oldest = sortedDays.shift();
+    if (oldest) delete byDay[oldest];
+  }
+
+  const prevCashier = cur.byCashier[entry.userId];
+  const byCashier: Record<string, WifiCashierStat> = {
+    ...cur.byCashier,
+    [entry.userId]: {
+      userId: entry.userId,
+      actor: entry.actor,
+      actorName: entry.actorName,
+      total: (prevCashier?.total ?? 0) + 1,
+      purchase: (prevCashier?.purchase ?? 0) + (isPurchase ? 1 : 0),
+      manual: (prevCashier?.manual ?? 0) + (isPurchase ? 0 : 1),
+      lastAt: nowSec,
+    },
+  };
+
+  const logEntry: WifiCodeLogEntry = {
+    code: entry.code,
+    purpose: entry.purpose,
+    duration: entry.duration,
+    expiresIn: entry.expiresIn,
+    userId: entry.userId,
+    actor: entry.actor,
+    actorName: entry.actorName,
+    reference: entry.reference?.trim() || null,
+    createdAt: nowSec,
+    day,
+  };
+
+  const next: WifiStatsRecord = {
+    total: cur.total + 1,
+    purchase: cur.purchase + (isPurchase ? 1 : 0),
+    manual: cur.manual + (isPurchase ? 0 : 1),
+    byDay,
+    byCashier,
+    recent: [logEntry, ...cur.recent].slice(0, MAX_RECENT_WIFI_CODES),
+  };
+
+  await workerBindings().SESSIONS.put(WIFI_STATS_KV_KEY, JSON.stringify(next));
 }
 
 function workerBindings(): Bindings {

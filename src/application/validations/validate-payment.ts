@@ -704,7 +704,7 @@ function readClaim(
     if (reference.length < MIN_FULL_REFERENCE || reference.length > MAX_FULL_REFERENCE) {
       return err('invalid_input');
     }
-  } else if (reference.length !== spec.referenceDigits) {
+  } else if (reference.length === 0) {
     return err('invalid_input');
   }
 

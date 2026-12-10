@@ -32,6 +32,7 @@
  * simpler thing is the right one.
  */
 import { Alert, AlertDescription } from '@/components/ui/alert.tsx';
+import { Badge } from '@/components/ui/badge.tsx';
 import { Card } from '@/components/ui/card.tsx';
 import type {
   DayPoint,
@@ -47,10 +48,22 @@ import { Icon } from '../../_components/icon.tsx';
 import { StatCard } from '../../_components/stat-card.tsx';
 import { requireCompany } from '../../_lib/area-guard.ts';
 import { container } from '../../_lib/current-session.ts';
+import {
+  getDonaAuroraWifiState,
+  getDonaAuroraWifiStats,
+  isDonaAuroraCompany,
+  type WifiStatsRecord,
+} from '../../_lib/dona-aurora-wifi.ts';
 import { queryValue, type SearchParams } from '../../_lib/inputs.ts';
 import { pageMeta } from '../../_lib/page-meta.ts';
 import { QueryFilterProvider } from '../../_lib/query-filter.tsx';
-import { amountDigits, formatHour, namedIsoDay, shortIsoDay } from '../../_lib/venezuela-format.ts';
+import {
+  amountDigits,
+  formatDateTime,
+  formatHour,
+  namedIsoDay,
+  shortIsoDay,
+} from '../../_lib/venezuela-format.ts';
 import { BreakdownCard } from './breakdown-card.tsx';
 import { PaymentMix } from './payment-mix.tsx';
 import { RangeFilter } from './range-filter.tsx';
@@ -75,12 +88,17 @@ export default async function StatisticsPage({
   const asked = queryValue(params, 'range') ?? '';
   const preset = RANGE_OPTIONS.find((option) => option.value === asked)?.value;
 
-  const stats = await container().validations.validationStats({
-    companyId,
-    preset,
-    from: queryValue(params, 'from') ?? undefined,
-    to: queryValue(params, 'to') ?? undefined,
-  });
+  const showWifi = isDonaAuroraCompany(companyId);
+  const [stats, wifiState, wifiStats] = await Promise.all([
+    container().validations.validationStats({
+      companyId,
+      preset,
+      from: queryValue(params, 'from') ?? undefined,
+      to: queryValue(params, 'to') ?? undefined,
+    }),
+    showWifi ? getDonaAuroraWifiState() : Promise.resolve(null),
+    showWifi ? getDonaAuroraWifiStats() : Promise.resolve(null),
+  ]);
 
   return (
     <QueryFilterProvider>
@@ -173,6 +191,14 @@ export default async function StatisticsPage({
         />
 
         <PaymentMix kinds={stats.byKind} />
+
+        {wifiStats !== null && (wifiState?.enabled || wifiStats.total > 0) && (
+          <WifiCodesStatsSection
+            stats={wifiStats}
+            from={stats.range.fromDay}
+            to={stats.range.toDay}
+          />
+        )}
       </ContentLayout>
     </QueryFilterProvider>
   );
@@ -241,4 +267,133 @@ function hourColumns(hours: readonly HourPoint[]): readonly ColumnPoint[] {
       `${point.count} ${point.count === 1 ? 'pago' : 'pagos'}`,
     ],
   }));
+}
+
+function WifiCodesStatsSection({
+  stats,
+  from,
+  to,
+}: {
+  stats: WifiStatsRecord;
+  from: string;
+  to: string;
+}) {
+  let rangePurchase = 0;
+  let rangeManual = 0;
+  for (const [day, counts] of Object.entries(stats.byDay)) {
+    if (day >= from && day <= to) {
+      rangePurchase += counts.purchase;
+      rangeManual += counts.manual;
+    }
+  }
+  const rangeTotal = rangePurchase + rangeManual;
+
+  const cashiers = Object.values(stats.byCashier).sort((a, b) => b.total - a.total);
+  const recent = stats.recent.slice(0, 15);
+
+  return (
+    <section className="flex flex-col gap-3">
+      <div className="flex items-baseline justify-between gap-3">
+        <h6 className="m-0 text-primary">Códigos Wi-Fi generados</h6>
+        <span className="text-xs text-muted-foreground">
+          En período: {rangeTotal} ({rangePurchase} pago móvil · {rangeManual} manuales)
+        </span>
+      </div>
+
+      <div className="flex flex-wrap gap-3">
+        <StatCard
+          kicker="Total acumulado"
+          value={String(stats.total)}
+          note={`${rangeTotal} en el período seleccionado`}
+        />
+        <StatCard
+          kicker="Por Pago Móvil"
+          value={String(stats.purchase)}
+          note={`${rangePurchase} en el período`}
+        />
+        <StatCard
+          kicker="Manuales en caja"
+          value={String(stats.manual)}
+          note={`${rangeManual} en el período`}
+        />
+      </div>
+
+      <Card className="overflow-x-auto p-0">
+        {cashiers.length === 0 ? (
+          <p className="m-0 py-4 text-center text-sm text-muted-foreground">
+            Todavía no se han generado códigos Wi-Fi desde caja.
+          </p>
+        ) : (
+          <table className="table">
+            <thead>
+              <tr>
+                <th>Caja / Usuario</th>
+                <th className="text-right">Pago móvil</th>
+                <th className="text-right">Manuales</th>
+                <th className="text-right">Total</th>
+                <th className="text-right">Último</th>
+              </tr>
+            </thead>
+            <tbody>
+              {cashiers.map((c) => (
+                <tr key={c.userId}>
+                  <td>
+                    <div className="font-heading">{c.actorName}</div>
+                    <span className="text-xs text-muted-foreground">cuadre:{c.actor}</span>
+                  </td>
+                  <td className="text-right tabular-nums">{c.purchase}</td>
+                  <td className="text-right tabular-nums">{c.manual}</td>
+                  <td className="text-right font-heading tabular-nums">{c.total}</td>
+                  <td className="text-right text-xs text-muted-foreground tabular-nums">
+                    {formatDateTime(c.lastAt)}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </Card>
+
+      {recent.length > 0 && (
+        <Card className="overflow-x-auto p-0">
+          <table className="table">
+            <thead>
+              <tr>
+                <th>Código</th>
+                <th>Origen</th>
+                <th>Duración</th>
+                <th>Caja</th>
+                <th className="text-right">Fecha</th>
+              </tr>
+            </thead>
+            <tbody>
+              {recent.map((row) => (
+                <tr key={`${row.code}-${row.createdAt}`}>
+                  <td className="font-heading tracking-[0.1em] tabular-nums">{row.code}</td>
+                  <td>
+                    <Badge variant={row.purpose === 'pago_movil' ? 'accent' : 'neutral'}>
+                      {row.purpose === 'pago_movil' ? 'Pago móvil' : 'Manual'}
+                    </Badge>
+                    {row.reference ? (
+                      <span className="ml-1.5 text-xs text-muted-foreground tabular-nums">
+                        ref {row.reference}
+                      </span>
+                    ) : null}
+                  </td>
+                  <td className="text-xs text-muted-foreground">
+                    {row.duration}
+                    {row.expiresIn !== 'never' ? ` · válido por ${row.expiresIn}` : ''}
+                  </td>
+                  <td className="text-xs">{row.actorName}</td>
+                  <td className="text-right text-xs text-muted-foreground tabular-nums">
+                    {formatDateTime(row.createdAt)}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </Card>
+      )}
+    </section>
+  );
 }

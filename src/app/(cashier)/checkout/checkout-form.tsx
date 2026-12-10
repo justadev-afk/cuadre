@@ -135,7 +135,7 @@ function fmtWifiExpiry(e: string): string {
     '1h': '1 hora',
     '24h': '24 horas',
   };
-  return `activar en ${map[e] ?? e}`;
+  return `válido por ${map[e] ?? e}`;
 }
 
 /**
@@ -527,7 +527,7 @@ export function CheckoutForm({
   //    not a field you got wrong.
   const refValid = wholeReference
     ? reference.length >= MIN_FULL_REFERENCE && reference.length <= MAX_FULL_REFERENCE
-    : reference.length === referenceDigits;
+    : reference.length >= 1 && reference.length <= referenceDigits;
   // Each of these is only asked about when the kind says it exists, so a phone
   // left over from the other tab never gates — or reaches — a transferencia.
   const phoneValid = spec?.needsPayerPhone !== true || normalisePhone(phone) !== null;
@@ -783,13 +783,13 @@ export function CheckoutForm({
             inputMode="numeric"
             autoComplete="off"
             spellCheck={false}
-            maxLength={wholeReference ? MAX_FULL_REFERENCE : referenceDigits}
+            maxLength={40}
             placeholder={'0'.repeat(wholeReference ? 11 : referenceDigits)}
             onChange={(event) => {
               const digits = event.target.value.replace(/\D/g, '');
-              // Where the bank wants a tail, pasting the whole reference keeps
-              // its end rather than being refused — the tail is the question
-              // either way. Where it wants the whole thing, nothing is trimmed.
+              // Where the bank wants a tail, typing or pasting a longer
+              // reference keeps the last N digits instead of truncating from
+              // the start. Where it wants the whole thing, cap at max length.
               setReference(
                 wholeReference
                   ? digits.slice(0, MAX_FULL_REFERENCE)

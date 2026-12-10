@@ -768,14 +768,18 @@ describe('validate payment', () => {
     expect(queries[0]?.reference).toBe('23456789');
   });
 
-  it('refuses a reference shorter than the bank asks for, without calling it', async () => {
+  it('accepts shorter numeric references and refuses an empty/non-digit one without calling the bank', async () => {
     const { validatePayment, calls } = await harness();
 
-    expect(await validatePayment({ ...INPUT, reference: '4567' })).toEqual({
+    expect(await validatePayment({ ...INPUT, reference: '---' })).toEqual({
       ok: false,
       error: { failure: 'invalid_input', diagnostic: null },
     });
     expect(calls.authenticate).toBe(0);
+
+    const shortResult = await validatePayment({ ...INPUT, reference: '4567' });
+    expect(shortResult.ok).toBe(true);
+    expect(calls.authenticate).toBe(1);
   });
 
   /**

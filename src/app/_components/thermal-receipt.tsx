@@ -103,7 +103,7 @@ export function ThermalReceipt({ data }: { data: ReceiptData }) {
             <div className="text-[10px]">
               Red: Dona Aurora Clientes
               {data.wifiExpiresIn && data.wifiExpiresIn !== 'never'
-                ? ` · Activar en ${data.wifiExpiresIn}`
+                ? ` · Válido por ${data.wifiExpiresIn}`
                 : ''}
             </div>
           </>

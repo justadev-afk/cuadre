@@ -16,6 +16,7 @@ import {
   getManualWifiUsageToday,
   incrementManualWifiUsageToday,
   isDonaAuroraCompany,
+  recordDonaAuroraWifiCode,
   requestDonaAuroraWifiCode,
 } from '../../../_lib/dona-aurora-wifi.ts';
 
@@ -65,13 +66,26 @@ export async function POST(request: Request): Promise<Response> {
     settings: wifi,
   });
 
-  if (result.ok && parsed.data.purpose === 'manual') {
-    const used = await incrementManualWifiUsageToday(session.userId);
-    return jsonResponse({
-      ...result,
-      used,
-      limit: wifi.manualDailyLimit,
-    });
+  if (result.ok) {
+    await recordDonaAuroraWifiCode({
+      code: result.code,
+      purpose: parsed.data.purpose,
+      duration: result.duration,
+      expiresIn: result.expiresIn,
+      userId: session.userId,
+      actor,
+      actorName: session.name,
+      reference: parsed.data.reference,
+    }).catch(() => {});
+
+    if (parsed.data.purpose === 'manual') {
+      const used = await incrementManualWifiUsageToday(session.userId);
+      return jsonResponse({
+        ...result,
+        used,
+        limit: wifi.manualDailyLimit,
+      });
+    }
   }
 
   return jsonResponse(result);
