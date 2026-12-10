@@ -1,7 +1,7 @@
 /**
- * `POST /api/companies/wifi-toggle` — toggle for Doña Aurora's ad-hoc Wi-Fi
- * code integration (disabled by default). Accessible to platform admins and
- * Doña Aurora's own `company` owner (never cashiers or other merchants).
+ * `POST /api/companies/wifi-toggle` — toggle and settings for Doña Aurora's
+ * ad-hoc Wi-Fi code integration (disabled by default). Accessible to platform
+ * admins and Doña Aurora's own `company` owner (never cashiers or other merchants).
  */
 import { z } from 'zod';
 
@@ -10,13 +10,19 @@ import { currentSession } from '../../../_lib/current-session.ts';
 import {
   getDonaAuroraWifiState,
   isDonaAuroraCompany,
-  setDonaAuroraWifiEnabled,
+  saveDonaAuroraWifiSettings,
+  WIFI_DURATION_OPTIONS,
+  WIFI_EXPIRY_OPTIONS,
 } from '../../../_lib/dona-aurora-wifi.ts';
 import { isLiveSession } from '../../../_lib/session-exit.ts';
 
 const Body = z.object({
   companyId: z.string().min(1),
-  enabled: z.boolean(),
+  enabled: z.boolean().optional(),
+  purchaseDuration: z.enum(WIFI_DURATION_OPTIONS).optional(),
+  purchaseExpiresIn: z.enum(WIFI_EXPIRY_OPTIONS).optional(),
+  manualDuration: z.enum(WIFI_DURATION_OPTIONS).optional(),
+  manualExpiresIn: z.enum(WIFI_EXPIRY_OPTIONS).optional(),
 });
 
 export async function POST(request: Request): Promise<Response> {
@@ -34,13 +40,21 @@ export async function POST(request: Request): Promise<Response> {
     return jsonResponse({ ok: false, error: 'Integración no disponible para esta empresa.' }, 404);
   }
 
-  const state = await getDonaAuroraWifiState();
-  if (parsed.data.enabled && !state.configured) {
+  const current = await getDonaAuroraWifiState();
+  const nextEnabled = parsed.data.enabled ?? current.enabled;
+  if (nextEnabled && !current.configured) {
     return refusal(
       'Falta configurar DONA_AURORA_WIFI_API_URL y el secreto DONA_AURORA_WIFI_API_KEY en el Worker.',
     );
   }
 
-  await setDonaAuroraWifiEnabled(parsed.data.enabled);
-  return jsonResponse({ ok: true, enabled: parsed.data.enabled });
+  const saved = await saveDonaAuroraWifiSettings({
+    enabled: parsed.data.enabled,
+    purchaseDuration: parsed.data.purchaseDuration,
+    purchaseExpiresIn: parsed.data.purchaseExpiresIn,
+    manualDuration: parsed.data.manualDuration,
+    manualExpiresIn: parsed.data.manualExpiresIn,
+  });
+
+  return jsonResponse({ ok: true, settings: saved });
 }

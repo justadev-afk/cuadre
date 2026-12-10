@@ -3,7 +3,7 @@
  *
  * Kept strictly isolated here so other merchants never render any Wi-Fi UI or
  * call the bakery's MikroTik API. Disabled by default via KV until explicitly
- * enabled by a platform admin on `/admin/companies/donaaurora`.
+ * enabled on `/profile` (owner) or `/admin/companies/donaaurora` (platform admin).
  */
 import { env } from 'cloudflare:workers';
 import type { Bindings } from '../../env.ts';
@@ -11,13 +11,35 @@ import type { Bindings } from '../../env.ts';
 export const DONA_AURORA_COMPANY_ID = 'donaaurora';
 
 const WIFI_ENABLED_KV_KEY = `wifi-codes:enabled:${DONA_AURORA_COMPANY_ID}`;
+const WIFI_CONFIG_KV_KEY = `wifi-codes:config:${DONA_AURORA_COMPANY_ID}`;
 const WIFI_API_TIMEOUT_MS = 4000;
+
+export const WIFI_DURATION_OPTIONS = ['30m', '1h', '2h', '4h', '1d'] as const;
+export type WifiDuration = (typeof WIFI_DURATION_OPTIONS)[number];
+
+export const WIFI_EXPIRY_OPTIONS = ['10m', '15m', '30m', '1h', '24h', 'never'] as const;
+export type WifiExpiry = (typeof WIFI_EXPIRY_OPTIONS)[number];
 
 export type WifiCodePurpose = 'pago_movil' | 'manual';
 
-export type WifiCodeState = {
-  readonly configured: boolean;
+export type WifiCodeSettings = {
   readonly enabled: boolean;
+  readonly purchaseDuration: WifiDuration;
+  readonly purchaseExpiresIn: WifiExpiry;
+  readonly manualDuration: WifiDuration;
+  readonly manualExpiresIn: WifiExpiry;
+};
+
+export const DEFAULT_WIFI_SETTINGS: WifiCodeSettings = {
+  enabled: false,
+  purchaseDuration: '2h',
+  purchaseExpiresIn: '1h',
+  manualDuration: '30m',
+  manualExpiresIn: '10m',
+};
+
+export type WifiCodeState = WifiCodeSettings & {
+  readonly configured: boolean;
 };
 
 export type WifiCodeMintResult =
@@ -34,6 +56,14 @@ export function isDonaAuroraCompany(companyId: string | null | undefined): boole
   return companyId === DONA_AURORA_COMPANY_ID;
 }
 
+function isDuration(v: unknown): v is WifiDuration {
+  return typeof v === 'string' && (WIFI_DURATION_OPTIONS as readonly string[]).includes(v);
+}
+
+function isExpiry(v: unknown): v is WifiExpiry {
+  return typeof v === 'string' && (WIFI_EXPIRY_OPTIONS as readonly string[]).includes(v);
+}
+
 function workerBindings(): Bindings {
   return env as unknown as Bindings;
 }
@@ -44,24 +74,72 @@ export async function getDonaAuroraWifiState(): Promise<WifiCodeState> {
     bindings.DONA_AURORA_WIFI_API_URL && bindings.DONA_AURORA_WIFI_API_KEY,
   );
   if (!configured) {
-    return { configured: false, enabled: false };
+    return { ...DEFAULT_WIFI_SETTINGS, configured: false, enabled: false };
   }
-  const flag = await bindings.SESSIONS.get(WIFI_ENABLED_KV_KEY);
+
+  const rawConfig = await bindings.SESSIONS.get(WIFI_CONFIG_KV_KEY);
+  if (rawConfig) {
+    try {
+      const parsed = JSON.parse(rawConfig) as Partial<WifiCodeSettings>;
+      return {
+        configured: true,
+        enabled: parsed.enabled === true,
+        purchaseDuration: isDuration(parsed.purchaseDuration)
+          ? parsed.purchaseDuration
+          : DEFAULT_WIFI_SETTINGS.purchaseDuration,
+        purchaseExpiresIn: isExpiry(parsed.purchaseExpiresIn)
+          ? parsed.purchaseExpiresIn
+          : DEFAULT_WIFI_SETTINGS.purchaseExpiresIn,
+        manualDuration: isDuration(parsed.manualDuration)
+          ? parsed.manualDuration
+          : DEFAULT_WIFI_SETTINGS.manualDuration,
+        manualExpiresIn: isExpiry(parsed.manualExpiresIn)
+          ? parsed.manualExpiresIn
+          : DEFAULT_WIFI_SETTINGS.manualExpiresIn,
+      };
+    } catch {
+      // fall through to legacy boolean flag
+    }
+  }
+
+  const legacyFlag = await bindings.SESSIONS.get(WIFI_ENABLED_KV_KEY);
   return {
+    ...DEFAULT_WIFI_SETTINGS,
     configured: true,
-    enabled: flag === 'true',
+    enabled: legacyFlag === 'true',
   };
 }
 
-export async function setDonaAuroraWifiEnabled(enabled: boolean): Promise<void> {
+export async function saveDonaAuroraWifiSettings(
+  patch: Partial<WifiCodeSettings>,
+): Promise<WifiCodeSettings> {
   const bindings = workerBindings();
-  await bindings.SESSIONS.put(WIFI_ENABLED_KV_KEY, enabled ? 'true' : 'false');
+  const current = await getDonaAuroraWifiState();
+  const next: WifiCodeSettings = {
+    enabled: patch.enabled ?? current.enabled,
+    purchaseDuration: isDuration(patch.purchaseDuration)
+      ? patch.purchaseDuration
+      : current.purchaseDuration,
+    purchaseExpiresIn: isExpiry(patch.purchaseExpiresIn)
+      ? patch.purchaseExpiresIn
+      : current.purchaseExpiresIn,
+    manualDuration: isDuration(patch.manualDuration)
+      ? patch.manualDuration
+      : current.manualDuration,
+    manualExpiresIn: isExpiry(patch.manualExpiresIn)
+      ? patch.manualExpiresIn
+      : current.manualExpiresIn,
+  };
+  await bindings.SESSIONS.put(WIFI_CONFIG_KV_KEY, JSON.stringify(next));
+  await bindings.SESSIONS.put(WIFI_ENABLED_KV_KEY, next.enabled ? 'true' : 'false');
+  return next;
 }
 
 export async function requestDonaAuroraWifiCode(input: {
   purpose: WifiCodePurpose;
   actor: string;
   reference?: string;
+  settings: WifiCodeSettings;
 }): Promise<WifiCodeMintResult> {
   const bindings = workerBindings();
   const apiUrl = bindings.DONA_AURORA_WIFI_API_URL;
@@ -71,13 +149,13 @@ export async function requestDonaAuroraWifiCode(input: {
   const spec =
     input.purpose === 'pago_movil'
       ? {
-          duration: '2h',
-          expiresIn: '1h',
+          duration: input.settings.purchaseDuration,
+          expiresIn: input.settings.purchaseExpiresIn,
           note: input.reference ? `Pago móvil ${input.reference}` : 'Pago móvil',
         }
       : {
-          duration: '30m',
-          expiresIn: '10m',
+          duration: input.settings.manualDuration,
+          expiresIn: input.settings.manualExpiresIn,
           note: 'Caja',
         };
 

@@ -94,9 +94,16 @@ export async function CheckoutContent({ express = false }: { express?: boolean }
   const detail = companyId ? await container().companies.getCompany({ companyId }) : null;
   const merchantName = detail?.ok === true ? detail.value.company.name : undefined;
   const merchantRif = detail?.ok === true ? detail.value.company.rif : undefined;
-  const wifiEnabled = isDonaAuroraCompany(companyId)
-    ? (await getDonaAuroraWifiState()).enabled
-    : false;
+  const wifiState = isDonaAuroraCompany(companyId) ? await getDonaAuroraWifiState() : null;
+  const wifiConfig =
+    wifiState !== null && wifiState.enabled
+      ? {
+          purchaseDuration: wifiState.purchaseDuration,
+          purchaseExpiresIn: wifiState.purchaseExpiresIn,
+          manualDuration: wifiState.manualDuration,
+          manualExpiresIn: wifiState.manualExpiresIn,
+        }
+      : null;
 
   // The "mi turno" pane on the right: today's charges by whoever is signed in.
   const mine = companyId
@@ -140,7 +147,7 @@ export async function CheckoutContent({ express = false }: { express?: boolean }
       cashierName={session.name}
       express={express}
       shiftDue={shiftDue}
-      wifiEnabled={wifiEnabled}
+      wifiConfig={wifiConfig}
     />
   );
 }

@@ -83,6 +83,8 @@ function chargeReceipt(
     merchantRif?: string;
     cashierName?: string;
     wifiCode?: string | null;
+    wifiDuration?: string | null;
+    wifiExpiresIn?: string | null;
   },
 ): ReceiptData {
   return {
@@ -99,7 +101,39 @@ function chargeReceipt(
     atSeconds: charge.createdAt,
     isSandbox: charge.isSandbox,
     wifiCode: extra?.wifiCode,
+    wifiDuration: extra?.wifiDuration,
+    wifiExpiresIn: extra?.wifiExpiresIn,
   };
+}
+
+export type CheckoutWifiConfig = {
+  readonly purchaseDuration: string;
+  readonly purchaseExpiresIn: string;
+  readonly manualDuration: string;
+  readonly manualExpiresIn: string;
+};
+
+function fmtWifiDuration(d: string): string {
+  const map: Record<string, string> = {
+    '30m': '30 min',
+    '1h': '1 hora',
+    '2h': '2 horas',
+    '4h': '4 horas',
+    '1d': '24 horas',
+  };
+  return map[d] ?? d;
+}
+
+function fmtWifiExpiry(e: string): string {
+  if (!e || e === 'never') return 'sin vencimiento';
+  const map: Record<string, string> = {
+    '10m': '10 min',
+    '15m': '15 min',
+    '30m': '30 min',
+    '1h': '1 hora',
+    '24h': '24 horas',
+  };
+  return `activar en ${map[e] ?? e}`;
 }
 
 /**
@@ -174,8 +208,8 @@ type CheckoutFormProps = {
    * state is kept, so acknowledging the prompt reveals the same result again.
    */
   shiftDue?: boolean;
-  /** Ad-hoc Doña Aurora Wi-Fi code integration (enabled per-merchant in admin). */
-  wifiEnabled?: boolean;
+  /** Ad-hoc Doña Aurora Wi-Fi code integration (enabled per-merchant in settings). */
+  wifiConfig?: CheckoutWifiConfig | null;
 };
 
 /**
@@ -315,7 +349,7 @@ export function CheckoutForm({
   cashierName,
   express = false,
   shiftDue = false,
-  wifiEnabled = false,
+  wifiConfig = null,
 }: CheckoutFormProps) {
   const referenceId = useId();
   const phoneId = useId();
@@ -357,9 +391,14 @@ export function CheckoutForm({
   const [copied, setCopied] = useState(false);
   /** A past charge the cashier tapped in "mi turno", shown read-only in a modal. */
   const [viewing, setViewing] = useState<RecentCharge | null>(null);
-  /** Ad-hoc manual Wi-Fi code generator (Doña Aurora only, 30m / 10m to use). */
+  const wifiEnabled = wifiConfig !== null;
+  /** Ad-hoc manual Wi-Fi code generator (Doña Aurora only). */
   const [wifiBusy, setWifiBusy] = useState(false);
-  const [manualWifiCode, setManualWifiCode] = useState<string | null>(null);
+  const [manualWifi, setManualWifi] = useState<{
+    code: string;
+    duration: string;
+    expiresIn: string;
+  } | null>(null);
   const [manualWifiCopied, setManualWifiCopied] = useState(false);
 
   async function requestManualWifiCode(): Promise<void> {
@@ -375,15 +414,21 @@ export function CheckoutForm({
       const data = (await response.json().catch(() => null)) as {
         ok?: boolean;
         code?: string;
+        duration?: string;
+        expiresIn?: string;
       } | null;
       if (response.ok && data?.ok && data.code) {
-        setManualWifiCode(data.code);
+        setManualWifi({
+          code: data.code,
+          duration: data.duration ?? wifiConfig.manualDuration,
+          expiresIn: data.expiresIn ?? wifiConfig.manualExpiresIn,
+        });
       } else {
         // Disappear silently if router/API is offline — never block the till.
-        setManualWifiCode(null);
+        setManualWifi(null);
       }
     } catch {
-      setManualWifiCode(null);
+      setManualWifi(null);
     } finally {
       setWifiBusy(false);
     }
@@ -609,7 +654,7 @@ export function CheckoutForm({
       turnoCents={turnoCents}
       onOpen={(charge) => setViewing(charge)}
       express={express}
-      wifiEnabled={wifiEnabled}
+      wifiConfig={wifiConfig}
       wifiBusy={wifiBusy}
       onGenerateWifi={() => void requestManualWifiCode()}
     />
@@ -863,13 +908,15 @@ export function CheckoutForm({
           merchantName={merchantName}
           merchantRif={merchantRif}
           cashierName={cashierName}
-          wifiEnabled={wifiEnabled}
+          wifiConfig={wifiConfig}
         />
       )}
 
-      {!shiftDue && manualWifiCode !== null && (
+      {!shiftDue && manualWifi !== null && (
         <ManualWifiModal
-          code={manualWifiCode}
+          code={manualWifi.code}
+          duration={manualWifi.duration}
+          expiresIn={manualWifi.expiresIn}
           busy={wifiBusy}
           copied={manualWifiCopied}
           onCopy={async (code) => {
@@ -878,7 +925,7 @@ export function CheckoutForm({
           }}
           onGenerateAnother={() => void requestManualWifiCode()}
           onClose={() => {
-            setManualWifiCode(null);
+            setManualWifi(null);
             setManualWifiCopied(false);
           }}
         />
@@ -1054,7 +1101,7 @@ function MiTurno({
   turnoCents,
   onOpen,
   express = false,
-  wifiEnabled = false,
+  wifiConfig = null,
   wifiBusy = false,
   onGenerateWifi,
 }: {
@@ -1069,7 +1116,7 @@ function MiTurno({
    * links in place, since it can come back.
    */
   express?: boolean;
-  wifiEnabled?: boolean;
+  wifiConfig?: CheckoutWifiConfig | null;
   wifiBusy?: boolean;
   onGenerateWifi?: () => void;
 }) {
@@ -1128,7 +1175,7 @@ function MiTurno({
       )}
 
       <div className="mt-auto flex flex-col gap-2.5">
-        {wifiEnabled && onGenerateWifi && (
+        {wifiConfig !== null && onGenerateWifi && (
           <Button
             type="button"
             variant="secondary"
@@ -1141,7 +1188,10 @@ function MiTurno({
               {wifiBusy ? <ButtonSpinner /> : <Icon name="broadcast" />}
               {wifiBusy ? 'Generando código Wi-Fi…' : 'Código Wi-Fi'}
             </span>
-            <span className="text-[11px] font-normal text-muted-foreground">30m · 10m uso</span>
+            <span className="text-[11px] font-normal text-muted-foreground">
+              {wifiConfig.manualDuration}
+              {wifiConfig.manualExpiresIn !== 'never' ? ` · ${wifiConfig.manualExpiresIn} uso` : ''}
+            </span>
           </Button>
         )}
 
@@ -1220,7 +1270,7 @@ function ChargeModal({
   merchantName,
   merchantRif,
   cashierName,
-  wifiEnabled = false,
+  wifiConfig = null,
 }: {
   busy: boolean;
   outcome: ChargeOutcome | null;
@@ -1236,7 +1286,7 @@ function ChargeModal({
   merchantName?: string;
   merchantRif?: string;
   cashierName?: string;
-  wifiEnabled?: boolean;
+  wifiConfig?: CheckoutWifiConfig | null;
 }) {
   // Enter closes an answer, with the action that answer already marks as its
   // primary one: "Nuevo cobro" on a confirmation, "Verificar datos" on a
@@ -1275,7 +1325,7 @@ function ChargeModal({
             merchantName={merchantName}
             merchantRif={merchantRif}
             cashierName={cashierName}
-            wifiEnabled={wifiEnabled}
+            wifiConfig={wifiConfig}
           />
         ) : (
           <VerdictContent
@@ -1334,7 +1384,7 @@ function ConfirmedContent({
   merchantName,
   merchantRif,
   cashierName,
-  wifiEnabled = false,
+  wifiConfig = null,
 }: {
   charge: ConfirmedCharge;
   accounts: readonly CheckoutAccount[];
@@ -1344,11 +1394,13 @@ function ConfirmedContent({
   merchantName?: string;
   merchantRif?: string;
   cashierName?: string;
-  wifiEnabled?: boolean;
+  wifiConfig?: CheckoutWifiConfig | null;
 }) {
-  const shouldMintWifi = wifiEnabled && charge.kind === 'pago_movil';
+  const shouldMintWifi = wifiConfig !== null && charge.kind === 'pago_movil';
   const [wifiState, setWifiState] = useState<
-    { status: 'idle' } | { status: 'loading' } | { status: 'ready'; code: string }
+    | { status: 'idle' }
+    | { status: 'loading' }
+    | { status: 'ready'; code: string; duration: string; expiresIn: string }
   >(() => (shouldMintWifi ? { status: 'loading' } : { status: 'idle' }));
   const [wifiCopied, setWifiCopied] = useState(false);
 
@@ -1369,9 +1421,19 @@ function ConfirmedContent({
       .then((res) => (res.ok ? res.json() : null))
       .then((data) => {
         if (cancelled) return;
-        const parsed = data as { ok?: boolean; code?: string } | null;
+        const parsed = data as {
+          ok?: boolean;
+          code?: string;
+          duration?: string;
+          expiresIn?: string;
+        } | null;
         if (parsed?.ok && parsed.code) {
-          setWifiState({ status: 'ready', code: parsed.code });
+          setWifiState({
+            status: 'ready',
+            code: parsed.code,
+            duration: parsed.duration ?? wifiConfig.purchaseDuration,
+            expiresIn: parsed.expiresIn ?? wifiConfig.purchaseExpiresIn,
+          });
         } else {
           setWifiState({ status: 'idle' });
         }
@@ -1383,9 +1445,11 @@ function ConfirmedContent({
     return () => {
       cancelled = true;
     };
-  }, [shouldMintWifi, charge.reference]);
+  }, [shouldMintWifi, charge.reference, wifiConfig]);
 
   const wifiCode = wifiState.status === 'ready' ? wifiState.code : null;
+  const wifiDuration = wifiState.status === 'ready' ? wifiState.duration : null;
+  const wifiExpiresIn = wifiState.status === 'ready' ? wifiState.expiresIn : null;
 
   return (
     <>
@@ -1421,7 +1485,10 @@ function ConfirmedContent({
       {wifiState.status === 'ready' && (
         <div className="flex items-center gap-2 rounded-md border border-border bg-sidebar px-3.5 py-2.5">
           <div className="flex-1">
-            <span className={KICKER}>Código Wi-Fi · 2h (activar en 1h)</span>
+            <span className={KICKER}>
+              Código Wi-Fi · {fmtWifiDuration(wifiState.duration)} (
+              {fmtWifiExpiry(wifiState.expiresIn)})
+            </span>
             <div className="font-heading text-[22px] tracking-[0.16em] tabular-nums text-foreground">
               {wifiState.code}
             </div>
@@ -1454,15 +1521,24 @@ function ConfirmedContent({
       </div>
 
       <ThermalReceipt
-        data={chargeReceipt(charge, { merchantName, merchantRif, cashierName, wifiCode })}
+        data={chargeReceipt(charge, {
+          merchantName,
+          merchantRif,
+          cashierName,
+          wifiCode,
+          wifiDuration,
+          wifiExpiresIn,
+        })}
       />
     </>
   );
 }
 
-// ── ad-hoc manual Wi-Fi code modal (30m / 10m to activate) ───────────────────
+// ── ad-hoc manual Wi-Fi code modal ───────────────────────────────────────────
 function ManualWifiModal({
   code,
+  duration,
+  expiresIn,
   busy,
   copied,
   onCopy,
@@ -1470,6 +1546,8 @@ function ManualWifiModal({
   onClose,
 }: {
   code: string;
+  duration: string;
+  expiresIn: string;
   busy: boolean;
   copied: boolean;
   onCopy: (code: string) => void | Promise<void>;
@@ -1493,7 +1571,7 @@ function ManualWifiModal({
           <div className="flex-1">
             <DialogTitle className="text-xl">Código Wi-Fi</DialogTitle>
             <span className="text-xs text-muted-foreground">
-              30 minutos · Válido 10 min para activar
+              {fmtWifiDuration(duration)} · {fmtWifiExpiry(expiresIn)}
             </span>
           </div>
         </div>

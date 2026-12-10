@@ -56,11 +56,7 @@ export default async function ProfilePage() {
       </Card>
 
       {wifiState !== null && companyId !== null && (
-        <WifiIntegrationCard
-          companyId={companyId}
-          configured={wifiState.configured}
-          initialEnabled={wifiState.enabled}
-        />
+        <WifiIntegrationCard companyId={companyId} initialState={wifiState} />
       )}
     </ContentLayout>
   );

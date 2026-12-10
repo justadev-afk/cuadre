@@ -39,6 +39,8 @@ export type ReceiptData = {
   readonly isSandbox: boolean;
   /** Ad-hoc Wi-Fi voucher code printed on Doña Aurora receipts when available. */
   readonly wifiCode?: string | null;
+  readonly wifiDuration?: string | null;
+  readonly wifiExpiresIn?: string | null;
 };
 
 /** The print trigger. `window.print()` prints the one mounted receipt. */
@@ -92,11 +94,18 @@ export function ThermalReceipt({ data }: { data: ReceiptData }) {
         {data.wifiCode ? (
           <>
             <Rule />
-            <div className="text-[10px] tracking-[0.2em]">CÓDIGO WI-FI (2H)</div>
+            <div className="text-[10px] tracking-[0.2em]">
+              CÓDIGO WI-FI ({(data.wifiDuration ?? '2h').toUpperCase()})
+            </div>
             <div className="text-[22px] font-bold tracking-[0.18em] tabular-nums">
               {data.wifiCode}
             </div>
-            <div className="text-[10px]">Red: Dona Aurora Clientes · Activar en 1h</div>
+            <div className="text-[10px]">
+              Red: Dona Aurora Clientes
+              {data.wifiExpiresIn && data.wifiExpiresIn !== 'never'
+                ? ` · Activar en ${data.wifiExpiresIn}`
+                : ''}
+            </div>
           </>
         ) : null}
 

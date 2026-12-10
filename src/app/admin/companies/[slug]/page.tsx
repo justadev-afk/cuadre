@@ -88,11 +88,7 @@ export default async function CompanyDetailPage({ params }: { params: Promise<{ 
       </Card>
 
       {wifiState !== null && (
-        <WifiIntegrationCard
-          companyId={company.id}
-          configured={wifiState.configured}
-          initialEnabled={wifiState.enabled}
-        />
+        <WifiIntegrationCard companyId={company.id} initialState={wifiState} />
       )}
 
       <div className="flex flex-wrap gap-3">

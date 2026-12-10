@@ -45,6 +45,7 @@ export async function POST(request: Request): Promise<Response> {
     purpose: parsed.data.purpose,
     actor,
     reference: parsed.data.reference,
+    settings: wifi,
   });
 
   return jsonResponse(result);
