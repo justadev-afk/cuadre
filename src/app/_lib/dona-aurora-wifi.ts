@@ -368,3 +368,57 @@ export async function requestDonaAuroraWifiCode(input: {
     return { ok: false };
   }
 }
+
+export type RouterLiveStats = {
+  readonly live: {
+    readonly customersInStore: number;
+    readonly connectedActive: number;
+    readonly waitingNoCode: number;
+    readonly wifiClients: number;
+    readonly internetOnline: boolean;
+    readonly latencyMs: number;
+    readonly routerUptime: string;
+  };
+  readonly today: {
+    readonly uniqueVisitors: number;
+    readonly newVisitors: number;
+    readonly returningVisitors: number;
+    readonly peakConcurrent: number;
+    readonly peakHourLabel: string;
+    readonly avgStayMin: number;
+    readonly trialsUsed: number;
+  };
+  readonly codes: {
+    readonly totalCreated: number;
+    readonly totalRedeemed: number;
+    readonly totalExpiredUnused: number;
+    readonly redemptionRatePct: number;
+  };
+};
+
+/**
+ * Fetches live footfall & code redemption stats from Doña Aurora's MikroTik
+ * external `/stats` endpoint. Fail-silent with a short timeout so `/statistics`
+ * never stalls if the bakery router is offline.
+ */
+export async function getDonaAuroraRouterLiveStats(): Promise<RouterLiveStats | null> {
+  const bindings = workerBindings();
+  const apiUrl = bindings.DONA_AURORA_WIFI_API_URL;
+  const apiKey = bindings.DONA_AURORA_WIFI_API_KEY;
+  if (!apiUrl || !apiKey) return null;
+
+  const statsUrl = `${apiUrl.replace(/\/codes\/?$/, '/stats')}?days=7`;
+  try {
+    const response = await fetch(statsUrl, {
+      method: 'GET',
+      headers: { authorization: `Bearer ${apiKey}` },
+      signal: AbortSignal.timeout(2500),
+    });
+    if (!response.ok) return null;
+    const data = (await response.json().catch(() => null)) as RouterLiveStats | null;
+    if (!data?.live || !data?.today || !data?.codes) return null;
+    return data;
+  } catch {
+    return null;
+  }
+}

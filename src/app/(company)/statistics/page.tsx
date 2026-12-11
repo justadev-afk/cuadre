@@ -49,9 +49,11 @@ import { StatCard } from '../../_components/stat-card.tsx';
 import { requireCompany } from '../../_lib/area-guard.ts';
 import { container } from '../../_lib/current-session.ts';
 import {
+  getDonaAuroraRouterLiveStats,
   getDonaAuroraWifiState,
   getDonaAuroraWifiStats,
   isDonaAuroraCompany,
+  type RouterLiveStats,
   type WifiStatsRecord,
 } from '../../_lib/dona-aurora-wifi.ts';
 import { queryValue, type SearchParams } from '../../_lib/inputs.ts';
@@ -89,7 +91,7 @@ export default async function StatisticsPage({
   const preset = RANGE_OPTIONS.find((option) => option.value === asked)?.value;
 
   const showWifi = isDonaAuroraCompany(companyId);
-  const [stats, wifiState, wifiStats] = await Promise.all([
+  const [stats, wifiState, wifiStats, routerLive] = await Promise.all([
     container().validations.validationStats({
       companyId,
       preset,
@@ -98,6 +100,7 @@ export default async function StatisticsPage({
     }),
     showWifi ? getDonaAuroraWifiState() : Promise.resolve(null),
     showWifi ? getDonaAuroraWifiStats() : Promise.resolve(null),
+    showWifi ? getDonaAuroraRouterLiveStats() : Promise.resolve(null),
   ]);
 
   return (
@@ -192,13 +195,15 @@ export default async function StatisticsPage({
 
         <PaymentMix kinds={stats.byKind} />
 
-        {wifiStats !== null && (wifiState?.enabled || wifiStats.total > 0) && (
-          <WifiCodesStatsSection
-            stats={wifiStats}
-            from={stats.range.fromDay}
-            to={stats.range.toDay}
-          />
-        )}
+        {wifiStats !== null &&
+          (wifiState?.enabled || wifiStats.total > 0 || routerLive !== null) && (
+            <WifiCodesStatsSection
+              stats={wifiStats}
+              live={routerLive}
+              from={stats.range.fromDay}
+              to={stats.range.toDay}
+            />
+          )}
       </ContentLayout>
     </QueryFilterProvider>
   );
@@ -271,10 +276,12 @@ function hourColumns(hours: readonly HourPoint[]): readonly ColumnPoint[] {
 
 function WifiCodesStatsSection({
   stats,
+  live,
   from,
   to,
 }: {
   stats: WifiStatsRecord;
+  live: RouterLiveStats | null;
   from: string;
   to: string;
 }) {
@@ -317,6 +324,35 @@ function WifiCodesStatsSection({
           note={`${rangeManual} en el período`}
         />
       </div>
+
+      {live !== null && (
+        <div className="flex flex-wrap gap-3">
+          <StatCard
+            kicker="En la panadería ahora"
+            value={String(live.live.customersInStore)}
+            note={`${live.live.connectedActive} navegando · ${live.live.waitingNoCode} sin código`}
+          />
+          <StatCard
+            kicker="Visitantes Wi-Fi hoy"
+            value={String(live.today.uniqueVisitors)}
+            note={`${live.today.newVisitors} nuevos · ${live.today.returningVisitors} recurrentes${live.today.peakHourLabel ? ` · pico ${live.today.peakHourLabel}` : ''}`}
+          />
+          <StatCard
+            kicker="Estadía promedio"
+            value={live.today.avgStayMin > 0 ? `${live.today.avgStayMin} min` : '—'}
+            note={
+              live.live.internetOnline
+                ? `Router en línea · ${live.live.latencyMs} ms`
+                : 'Router sin internet'
+            }
+          />
+          <StatCard
+            kicker="Canje de códigos"
+            value={live.codes.totalCreated > 0 ? `${live.codes.redemptionRatePct}%` : '—'}
+            note={`${live.codes.totalRedeemed} canjeados · ${live.codes.totalExpiredUnused} vencidos`}
+          />
+        </div>
+      )}
 
       <Card className="overflow-x-auto p-0">
         {cashiers.length === 0 ? (
