@@ -1,22 +1,23 @@
+'use client';
+
 /**
  * The statistics screen, waiting for its one batch.
  *
- * A route skeleton is allowed here, and is not on the panel next door: the only
- * controls on this screen are a dropdown and a calendar, both one-shot gestures
- * with nothing half-typed to lose when the segment is replaced (see the note at
- * the top of `page.tsx`).
- *
- * It draws the four tiles and the two plots at the heights they will land at, so
- * the page does not jump when the numbers arrive.
+ * Mirrors whichever tab (`?tab=wifi` vs default Pago Móvil) is loading so the
+ * tiles, headings, and tables land at their final heights without jumping.
  */
+import { useSearchParams } from 'next/navigation';
+import { Suspense } from 'react';
 import { Card } from '@/components/ui/card.tsx';
+import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs.tsx';
 import { ContentLayout } from '../../_components/content-layout.tsx';
 import { SkeletonTable } from '../../_components/skeleton.tsx';
 import { StatCard } from '../../_components/stat-card.tsx';
+import { WifiTabSkeleton } from './wifi-skeleton.tsx';
 
-export default function Loading() {
+function PaymentsSkeleton() {
   return (
-    <ContentLayout title="Estadísticas">
+    <>
       <div className="flex flex-wrap gap-3">
         <StatCard skeleton kicker="Cobrado" />
         <StatCard skeleton kicker="Ticket promedio" />
@@ -34,6 +35,39 @@ export default function Loading() {
       <Card className="overflow-hidden p-0">
         <SkeletonTable columns={['1.4fr', '0.5fr', '0.8fr', '1.2fr']} rows={4} />
       </Card>
+    </>
+  );
+}
+
+function WifiFullSkeleton() {
+  return (
+    <>
+      <Tabs value="wifi" className="w-full">
+        <TabsList>
+          <TabsTrigger value="payments" disabled>
+            Pago Móvil
+          </TabsTrigger>
+          <TabsTrigger value="wifi" disabled>
+            Wi-Fi y Router
+          </TabsTrigger>
+        </TabsList>
+      </Tabs>
+      <WifiTabSkeleton />
+    </>
+  );
+}
+
+function TabAwareSkeleton() {
+  const searchParams = useSearchParams();
+  return searchParams.get('tab') === 'wifi' ? <WifiFullSkeleton /> : <PaymentsSkeleton />;
+}
+
+export default function Loading() {
+  return (
+    <ContentLayout title="Estadísticas">
+      <Suspense fallback={<PaymentsSkeleton />}>
+        <TabAwareSkeleton />
+      </Suspense>
     </ContentLayout>
   );
 }

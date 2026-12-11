@@ -20,7 +20,7 @@ export function StatsTabs({ active }: { readonly active: StatsTab }) {
         if (next === active) return;
         setAll({ tab: next === 'payments' ? null : next });
       }}
-      className="w-full max-w-xs"
+      className="w-full"
     >
       <TabsList>
         <TabsTrigger value="payments" disabled={pending}>

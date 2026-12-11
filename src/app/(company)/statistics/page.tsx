@@ -31,6 +31,7 @@
  * calendar are both one-shot gestures — so the whole route may blink, and the
  * simpler thing is the right one.
  */
+import { Suspense } from 'react';
 import { Alert, AlertDescription } from '@/components/ui/alert.tsx';
 import { Badge } from '@/components/ui/badge.tsx';
 import { Card } from '@/components/ui/card.tsx';
@@ -71,6 +72,7 @@ import { PaymentMix } from './payment-mix.tsx';
 import { RangeFilter } from './range-filter.tsx';
 import { RANGE_OPTIONS } from './ranges.ts';
 import { type StatsTab, StatsTabs } from './stats-tabs.tsx';
+import { WifiTabSkeleton } from './wifi-skeleton.tsx';
 
 export const metadata = pageMeta('Estadísticas');
 
@@ -97,16 +99,12 @@ export default async function StatisticsPage({
   const activeTab: StatsTab =
     wifiEnabled && queryValue(params, 'tab') === 'wifi' ? 'wifi' : 'payments';
 
-  const [stats, wifiStats, routerLive] = await Promise.all([
-    container().validations.validationStats({
-      companyId,
-      preset,
-      from: queryValue(params, 'from') ?? undefined,
-      to: queryValue(params, 'to') ?? undefined,
-    }),
-    activeTab === 'wifi' ? getDonaAuroraWifiStats() : Promise.resolve(null),
-    activeTab === 'wifi' ? getDonaAuroraRouterLiveStats() : Promise.resolve(null),
-  ]);
+  const stats = await container().validations.validationStats({
+    companyId,
+    preset,
+    from: queryValue(params, 'from') ?? undefined,
+    to: queryValue(params, 'to') ?? undefined,
+  });
 
   return (
     <QueryFilterProvider>
@@ -121,13 +119,13 @@ export default async function StatisticsPage({
       >
         {wifiEnabled && <StatsTabs active={activeTab} />}
 
-        {activeTab === 'wifi' && wifiStats !== null ? (
-          <WifiCodesStatsSection
-            stats={wifiStats}
-            live={routerLive}
-            from={stats.range.fromDay}
-            to={stats.range.toDay}
-          />
+        {activeTab === 'wifi' ? (
+          <Suspense
+            key={`wifi:${stats.range.fromDay}:${stats.range.toDay}`}
+            fallback={<WifiTabSkeleton />}
+          >
+            <WifiTabLoader from={stats.range.fromDay} to={stats.range.toDay} />
+          </Suspense>
         ) : (
           <>
             {stats.range.clamped && (
@@ -284,6 +282,14 @@ function hourColumns(hours: readonly HourPoint[]): readonly ColumnPoint[] {
       `${point.count} ${point.count === 1 ? 'pago' : 'pagos'}`,
     ],
   }));
+}
+
+async function WifiTabLoader({ from, to }: { readonly from: string; readonly to: string }) {
+  const [wifiStats, routerLive] = await Promise.all([
+    getDonaAuroraWifiStats(),
+    getDonaAuroraRouterLiveStats(),
+  ]);
+  return <WifiCodesStatsSection stats={wifiStats} live={routerLive} from={from} to={to} />;
 }
 
 function WifiCodesStatsSection({
