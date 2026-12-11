@@ -70,6 +70,7 @@ import { BreakdownCard } from './breakdown-card.tsx';
 import { PaymentMix } from './payment-mix.tsx';
 import { RangeFilter } from './range-filter.tsx';
 import { RANGE_OPTIONS } from './ranges.ts';
+import { type StatsTab, StatsTabs } from './stats-tabs.tsx';
 
 export const metadata = pageMeta('Estadísticas');
 
@@ -91,119 +92,130 @@ export default async function StatisticsPage({
   const preset = RANGE_OPTIONS.find((option) => option.value === asked)?.value;
 
   const showWifi = isDonaAuroraCompany(companyId);
-  const [stats, wifiState, wifiStats, routerLive] = await Promise.all([
+  const wifiState = showWifi ? await getDonaAuroraWifiState() : null;
+  const wifiEnabled = Boolean(wifiState?.enabled && wifiState.configured);
+  const activeTab: StatsTab =
+    wifiEnabled && queryValue(params, 'tab') === 'wifi' ? 'wifi' : 'payments';
+
+  const [stats, wifiStats, routerLive] = await Promise.all([
     container().validations.validationStats({
       companyId,
       preset,
       from: queryValue(params, 'from') ?? undefined,
       to: queryValue(params, 'to') ?? undefined,
     }),
-    showWifi ? getDonaAuroraWifiState() : Promise.resolve(null),
-    showWifi ? getDonaAuroraWifiStats() : Promise.resolve(null),
-    showWifi ? getDonaAuroraRouterLiveStats() : Promise.resolve(null),
+    activeTab === 'wifi' ? getDonaAuroraWifiStats() : Promise.resolve(null),
+    activeTab === 'wifi' ? getDonaAuroraRouterLiveStats() : Promise.resolve(null),
   ]);
 
   return (
     <QueryFilterProvider>
       <ContentLayout
         title="Estadísticas"
-        subtitle={subtitle(stats)}
+        subtitle={
+          activeTab === 'wifi'
+            ? 'Afluencia en el local y códigos Wi-Fi emitidos desde caja.'
+            : subtitle(stats)
+        }
         actions={<RangeFilter range={stats.range} />}
       >
-        {stats.range.clamped && (
-          <Alert>
-            <Icon name="info" />
-            <AlertDescription>
-              Un período más largo que {MAX_STATS_DAYS} días se lee por partes. Estás viendo los
-              últimos {MAX_STATS_DAYS} días del rango que elegiste.
-            </AlertDescription>
-          </Alert>
+        {wifiEnabled && <StatsTabs active={activeTab} />}
+
+        {activeTab === 'wifi' && wifiStats !== null ? (
+          <WifiCodesStatsSection
+            stats={wifiStats}
+            live={routerLive}
+            from={stats.range.fromDay}
+            to={stats.range.toDay}
+          />
+        ) : (
+          <>
+            {stats.range.clamped && (
+              <Alert>
+                <Icon name="info" />
+                <AlertDescription>
+                  Un período más largo que {MAX_STATS_DAYS} días se lee por partes. Estás viendo los
+                  últimos {MAX_STATS_DAYS} días del rango que elegiste.
+                </AlertDescription>
+              </Alert>
+            )}
+
+            <div className="flex flex-wrap gap-3">
+              {/* Four, not five: a fifth tile squeezes the row until the largest
+                  amount wraps onto a second line, and the count of payers reads
+                  perfectly well as this one's second number. */}
+              <StatCard
+                kicker="Cobrado"
+                value={formatBolivares(stats.totalAmountCents)}
+                note={`${stats.totalCount} ${stats.totalCount === 1 ? 'pago' : 'pagos'} · ${stats.payers} ${stats.payers === 1 ? 'pagador' : 'pagadores'}`}
+              />
+              <StatCard
+                kicker="Ticket promedio"
+                value={formatBolivares(stats.averageTicketCents)}
+                note={`el mayor fue ${formatBolivares(stats.maxAmountCents)}`}
+              />
+              <StatCard
+                kicker="Promedio por día"
+                value={formatBolivares(stats.dailyAverageAmountCents)}
+                note={`${stats.activeDays} de ${stats.range.days} ${stats.range.days === 1 ? 'día' : 'días'} con ventas`}
+              />
+              <StatCard
+                kicker="Mejor día"
+                value={stats.bestDay === null ? '—' : formatBolivares(stats.bestDay.amountCents)}
+                note={
+                  stats.bestDay === null
+                    ? 'sin pagos en el período'
+                    : `${namedIsoDay(stats.bestDay.date)} · ${stats.bestDay.count} pagos`
+                }
+              />
+            </div>
+
+            <section className="flex flex-col gap-2">
+              <h6 className="m-0 text-primary">Cobrado por día</h6>
+              <Card>
+                <MoneyChart
+                  points={dayColumns(stats.series)}
+                  emptyNote="No hay pagos en este período."
+                />
+              </Card>
+            </section>
+
+            <section className="flex flex-col gap-2">
+              <div className="flex items-baseline justify-between gap-3">
+                <h6 className="m-0 text-primary">A qué hora cobras</h6>
+                <span className="text-xs text-muted-foreground">
+                  Hora de Caracas, sumando todos los días del período
+                </span>
+              </div>
+              <Card>
+                <MoneyChart
+                  points={hourColumns(stats.byHour)}
+                  emptyNote="No hay pagos en este período."
+                />
+              </Card>
+            </section>
+
+            <BreakdownCard
+              title="Quién cobra"
+              head="Usuario"
+              rows={stats.byCashier}
+              noun={{ one: 'usuario', many: 'usuarios' }}
+              empty="Nadie validó pagos en este período."
+              totalAmountCents={stats.totalAmountCents}
+            />
+
+            <BreakdownCard
+              title="De qué banco pagan"
+              head="Banco emisor"
+              rows={stats.bySourceBank}
+              noun={{ one: 'banco', many: 'bancos' }}
+              empty="No hay pagos en este período, así que no hay bancos que contar."
+              totalAmountCents={stats.totalAmountCents}
+            />
+
+            <PaymentMix kinds={stats.byKind} />
+          </>
         )}
-
-        <div className="flex flex-wrap gap-3">
-          {/* Four, not five: a fifth tile squeezes the row until the largest
-              amount wraps onto a second line, and the count of payers reads
-              perfectly well as this one's second number. */}
-          <StatCard
-            kicker="Cobrado"
-            value={formatBolivares(stats.totalAmountCents)}
-            note={`${stats.totalCount} ${stats.totalCount === 1 ? 'pago' : 'pagos'} · ${stats.payers} ${stats.payers === 1 ? 'pagador' : 'pagadores'}`}
-          />
-          <StatCard
-            kicker="Ticket promedio"
-            value={formatBolivares(stats.averageTicketCents)}
-            note={`el mayor fue ${formatBolivares(stats.maxAmountCents)}`}
-          />
-          <StatCard
-            kicker="Promedio por día"
-            value={formatBolivares(stats.dailyAverageAmountCents)}
-            note={`${stats.activeDays} de ${stats.range.days} ${stats.range.days === 1 ? 'día' : 'días'} con ventas`}
-          />
-          <StatCard
-            kicker="Mejor día"
-            value={stats.bestDay === null ? '—' : formatBolivares(stats.bestDay.amountCents)}
-            note={
-              stats.bestDay === null
-                ? 'sin pagos en el período'
-                : `${namedIsoDay(stats.bestDay.date)} · ${stats.bestDay.count} pagos`
-            }
-          />
-        </div>
-
-        <section className="flex flex-col gap-2">
-          <h6 className="m-0 text-primary">Cobrado por día</h6>
-          <Card>
-            <MoneyChart
-              points={dayColumns(stats.series)}
-              emptyNote="No hay pagos en este período."
-            />
-          </Card>
-        </section>
-
-        <section className="flex flex-col gap-2">
-          <div className="flex items-baseline justify-between gap-3">
-            <h6 className="m-0 text-primary">A qué hora cobras</h6>
-            <span className="text-xs text-muted-foreground">
-              Hora de Caracas, sumando todos los días del período
-            </span>
-          </div>
-          <Card>
-            <MoneyChart
-              points={hourColumns(stats.byHour)}
-              emptyNote="No hay pagos en este período."
-            />
-          </Card>
-        </section>
-
-        <BreakdownCard
-          title="Quién cobra"
-          head="Usuario"
-          rows={stats.byCashier}
-          noun={{ one: 'usuario', many: 'usuarios' }}
-          empty="Nadie validó pagos en este período."
-          totalAmountCents={stats.totalAmountCents}
-        />
-
-        <BreakdownCard
-          title="De qué banco pagan"
-          head="Banco emisor"
-          rows={stats.bySourceBank}
-          noun={{ one: 'banco', many: 'bancos' }}
-          empty="No hay pagos en este período, así que no hay bancos que contar."
-          totalAmountCents={stats.totalAmountCents}
-        />
-
-        <PaymentMix kinds={stats.byKind} />
-
-        {wifiStats !== null &&
-          (wifiState?.enabled || wifiStats.total > 0 || routerLive !== null) && (
-            <WifiCodesStatsSection
-              stats={wifiStats}
-              live={routerLive}
-              from={stats.range.fromDay}
-              to={stats.range.toDay}
-            />
-          )}
       </ContentLayout>
     </QueryFilterProvider>
   );
@@ -299,137 +311,156 @@ function WifiCodesStatsSection({
   const recent = stats.recent.slice(0, 15);
 
   return (
-    <section className="flex flex-col gap-3">
-      <div className="flex items-baseline justify-between gap-3">
-        <h6 className="m-0 text-primary">Códigos Wi-Fi generados</h6>
-        <span className="text-xs text-muted-foreground">
-          En período: {rangeTotal} ({rangePurchase} pago móvil · {rangeManual} manuales)
-        </span>
-      </div>
+    <div className="flex flex-col gap-5">
+      <section className="flex flex-col gap-3">
+        <div className="flex items-baseline justify-between gap-3">
+          <h6 className="m-0 text-primary">Router Wi-Fi en vivo</h6>
+          {live !== null && (
+            <span className="text-xs text-muted-foreground">
+              {live.live.internetOnline
+                ? `En línea · ${live.live.latencyMs} ms · encendido ${live.live.routerUptime}`
+                : 'Sin conexión a internet'}
+            </span>
+          )}
+        </div>
 
-      <div className="flex flex-wrap gap-3">
-        <StatCard
-          kicker="Total acumulado"
-          value={String(stats.total)}
-          note={`${rangeTotal} en el período seleccionado`}
-        />
-        <StatCard
-          kicker="Por Pago Móvil"
-          value={String(stats.purchase)}
-          note={`${rangePurchase} en el período`}
-        />
-        <StatCard
-          kicker="Manuales en caja"
-          value={String(stats.manual)}
-          note={`${rangeManual} en el período`}
-        />
-      </div>
+        {live !== null ? (
+          <div className="flex flex-wrap gap-3">
+            <StatCard
+              kicker="En la panadería ahora"
+              value={String(live.live.customersInStore)}
+              note={`${live.live.connectedActive} navegando · ${live.live.waitingNoCode} sin código`}
+            />
+            <StatCard
+              kicker="Visitantes Wi-Fi hoy"
+              value={String(live.today.uniqueVisitors)}
+              note={`${live.today.newVisitors} nuevos · ${live.today.returningVisitors} recurrentes${live.today.peakHourLabel ? ` · pico ${live.today.peakHourLabel}` : ''}`}
+            />
+            <StatCard
+              kicker="Estadía promedio"
+              value={live.today.avgStayMin > 0 ? `${live.today.avgStayMin} min` : '—'}
+              note={`Pico simultáneo: ${live.today.peakConcurrent} · ${live.today.trialsUsed} pases gratis`}
+            />
+            <StatCard
+              kicker="Canje de códigos"
+              value={live.codes.totalCreated > 0 ? `${live.codes.redemptionRatePct}%` : '—'}
+              note={`${live.codes.totalRedeemed} canjeados · ${live.codes.totalExpiredUnused} vencidos`}
+            />
+          </div>
+        ) : (
+          <Alert>
+            <Icon name="info" />
+            <AlertDescription>
+              El router de la panadería no respondió en este momento. Abajo puedes ver el registro
+              local de códigos emitidos desde caja.
+            </AlertDescription>
+          </Alert>
+        )}
+      </section>
 
-      {live !== null && (
+      <section className="flex flex-col gap-3">
+        <div className="flex items-baseline justify-between gap-3">
+          <h6 className="m-0 text-primary">Códigos Wi-Fi generados en caja</h6>
+          <span className="text-xs text-muted-foreground">
+            En período: {rangeTotal} ({rangePurchase} pago móvil · {rangeManual} manuales)
+          </span>
+        </div>
+
         <div className="flex flex-wrap gap-3">
           <StatCard
-            kicker="En la panadería ahora"
-            value={String(live.live.customersInStore)}
-            note={`${live.live.connectedActive} navegando · ${live.live.waitingNoCode} sin código`}
+            kicker="Total acumulado"
+            value={String(stats.total)}
+            note={`${rangeTotal} en el período seleccionado`}
           />
           <StatCard
-            kicker="Visitantes Wi-Fi hoy"
-            value={String(live.today.uniqueVisitors)}
-            note={`${live.today.newVisitors} nuevos · ${live.today.returningVisitors} recurrentes${live.today.peakHourLabel ? ` · pico ${live.today.peakHourLabel}` : ''}`}
+            kicker="Por Pago Móvil"
+            value={String(stats.purchase)}
+            note={`${rangePurchase} en el período`}
           />
           <StatCard
-            kicker="Estadía promedio"
-            value={live.today.avgStayMin > 0 ? `${live.today.avgStayMin} min` : '—'}
-            note={
-              live.live.internetOnline
-                ? `Router en línea · ${live.live.latencyMs} ms`
-                : 'Router sin internet'
-            }
-          />
-          <StatCard
-            kicker="Canje de códigos"
-            value={live.codes.totalCreated > 0 ? `${live.codes.redemptionRatePct}%` : '—'}
-            note={`${live.codes.totalRedeemed} canjeados · ${live.codes.totalExpiredUnused} vencidos`}
+            kicker="Manuales en caja"
+            value={String(stats.manual)}
+            note={`${rangeManual} en el período`}
           />
         </div>
-      )}
 
-      <Card className="overflow-x-auto p-0">
-        {cashiers.length === 0 ? (
-          <p className="m-0 py-4 text-center text-sm text-muted-foreground">
-            Todavía no se han generado códigos Wi-Fi desde caja.
-          </p>
-        ) : (
-          <table className="table">
-            <thead>
-              <tr>
-                <th>Caja / Usuario</th>
-                <th className="text-right">Pago móvil</th>
-                <th className="text-right">Manuales</th>
-                <th className="text-right">Total</th>
-                <th className="text-right">Último</th>
-              </tr>
-            </thead>
-            <tbody>
-              {cashiers.map((c) => (
-                <tr key={c.userId}>
-                  <td>
-                    <div className="font-heading">{c.actorName}</div>
-                    <span className="text-xs text-muted-foreground">cuadre:{c.actor}</span>
-                  </td>
-                  <td className="text-right tabular-nums">{c.purchase}</td>
-                  <td className="text-right tabular-nums">{c.manual}</td>
-                  <td className="text-right font-heading tabular-nums">{c.total}</td>
-                  <td className="text-right text-xs text-muted-foreground tabular-nums">
-                    {formatDateTime(c.lastAt)}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        )}
-      </Card>
-
-      {recent.length > 0 && (
         <Card className="overflow-x-auto p-0">
-          <table className="table">
-            <thead>
-              <tr>
-                <th>Código</th>
-                <th>Origen</th>
-                <th>Duración</th>
-                <th>Caja</th>
-                <th className="text-right">Fecha</th>
-              </tr>
-            </thead>
-            <tbody>
-              {recent.map((row) => (
-                <tr key={`${row.code}-${row.createdAt}`}>
-                  <td className="font-heading tracking-[0.1em] tabular-nums">{row.code}</td>
-                  <td>
-                    <Badge variant={row.purpose === 'pago_movil' ? 'accent' : 'neutral'}>
-                      {row.purpose === 'pago_movil' ? 'Pago móvil' : 'Manual'}
-                    </Badge>
-                    {row.reference ? (
-                      <span className="ml-1.5 text-xs text-muted-foreground tabular-nums">
-                        ref {row.reference}
-                      </span>
-                    ) : null}
-                  </td>
-                  <td className="text-xs text-muted-foreground">
-                    {row.duration}
-                    {row.expiresIn !== 'never' ? ` · válido por ${row.expiresIn}` : ''}
-                  </td>
-                  <td className="text-xs">{row.actorName}</td>
-                  <td className="text-right text-xs text-muted-foreground tabular-nums">
-                    {formatDateTime(row.createdAt)}
-                  </td>
+          {cashiers.length === 0 ? (
+            <p className="m-0 py-4 text-center text-sm text-muted-foreground">
+              Todavía no se han generado códigos Wi-Fi desde caja.
+            </p>
+          ) : (
+            <table className="table">
+              <thead>
+                <tr>
+                  <th>Caja / Usuario</th>
+                  <th className="text-right">Pago móvil</th>
+                  <th className="text-right">Manuales</th>
+                  <th className="text-right">Total</th>
+                  <th className="text-right">Último</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {cashiers.map((c) => (
+                  <tr key={c.userId}>
+                    <td>
+                      <div className="font-heading">{c.actorName}</div>
+                      <span className="text-xs text-muted-foreground">cuadre:{c.actor}</span>
+                    </td>
+                    <td className="text-right tabular-nums">{c.purchase}</td>
+                    <td className="text-right tabular-nums">{c.manual}</td>
+                    <td className="text-right font-heading tabular-nums">{c.total}</td>
+                    <td className="text-right text-xs text-muted-foreground tabular-nums">
+                      {formatDateTime(c.lastAt)}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
         </Card>
-      )}
-    </section>
+
+        {recent.length > 0 && (
+          <Card className="overflow-x-auto p-0">
+            <table className="table">
+              <thead>
+                <tr>
+                  <th>Código</th>
+                  <th>Origen</th>
+                  <th>Duración</th>
+                  <th>Caja</th>
+                  <th className="text-right">Fecha</th>
+                </tr>
+              </thead>
+              <tbody>
+                {recent.map((row) => (
+                  <tr key={`${row.code}-${row.createdAt}`}>
+                    <td className="font-heading tracking-[0.1em] tabular-nums">{row.code}</td>
+                    <td>
+                      <Badge variant={row.purpose === 'pago_movil' ? 'accent' : 'neutral'}>
+                        {row.purpose === 'pago_movil' ? 'Pago móvil' : 'Manual'}
+                      </Badge>
+                      {row.reference ? (
+                        <span className="ml-1.5 text-xs text-muted-foreground tabular-nums">
+                          ref {row.reference}
+                        </span>
+                      ) : null}
+                    </td>
+                    <td className="text-xs text-muted-foreground">
+                      {row.duration}
+                      {row.expiresIn !== 'never' ? ` · válido por ${row.expiresIn}` : ''}
+                    </td>
+                    <td className="text-xs">{row.actorName}</td>
+                    <td className="text-right text-xs text-muted-foreground tabular-nums">
+                      {formatDateTime(row.createdAt)}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </Card>
+        )}
+      </section>
+    </div>
   );
 }
