@@ -1,5 +1,5 @@
 import { Card } from '@/components/ui/card.tsx';
-import { SkeletonTable } from '../../_components/skeleton.tsx';
+import { SkeletonLine, SkeletonTable } from '../../_components/skeleton.tsx';
 import { StatCard } from '../../_components/stat-card.tsx';
 
 /**
@@ -11,7 +11,10 @@ export function WifiTabSkeleton() {
   return (
     <div className="flex flex-col gap-5">
       <section className="flex flex-col gap-3">
-        <h6 className="m-0 text-primary">Router Wi-Fi en vivo</h6>
+        <div className="flex items-baseline justify-between gap-3">
+          <h6 className="m-0 text-primary">Router Wi-Fi en vivo</h6>
+          <SkeletonLine width="160px" height={12} />
+        </div>
         <div className="flex flex-wrap gap-3">
           <StatCard skeleton kicker="En la panadería ahora" />
           <StatCard skeleton kicker="Visitantes Wi-Fi hoy" />
@@ -21,7 +24,10 @@ export function WifiTabSkeleton() {
       </section>
 
       <section className="flex flex-col gap-3">
-        <h6 className="m-0 text-primary">Códigos Wi-Fi generados en caja</h6>
+        <div className="flex items-baseline justify-between gap-3">
+          <h6 className="m-0 text-primary">Códigos Wi-Fi generados en caja</h6>
+          <SkeletonLine width="190px" height={12} />
+        </div>
         <div className="flex flex-wrap gap-3">
           <StatCard skeleton kicker="Total acumulado" />
           <StatCard skeleton kicker="Por Pago Móvil" />
